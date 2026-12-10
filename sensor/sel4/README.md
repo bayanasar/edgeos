@@ -161,7 +161,7 @@ run returns 5 samples and ends with
 
 Before it, the first count read after `start` came back late. In the three
 runs that recorded the clock readings around it, they were 1.75 to 1.9 us
-apart instead of 0.375 us, the count was sampled 0.65 to 1 us after their
+apart instead of 0.375 us, the count was sampled 0.65 to 0.96 us after their
 midpoint, and the rate measured 0.065 % to 0.096 % low over 1 ms. Three
 runs of an image that did not record those readings measured 0.065 % to
 0.17 % low with the same calibration code. 0.17 % over 1 ms needs an
