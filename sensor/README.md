@@ -3,9 +3,8 @@
 Portable sensor drivers in Rust, written once and run on Linux, as isolated
 seL4 components, and against a fake bus in tests.
 
-Status: three drivers (BMP280, PCF8591, DS18B20) verified on a Raspberry Pi 5
-over Linux; the HC-SR04 driver and the GPIO transport are tested against the
-fake bus only. On seL4, the BMP280 driver and an i.MX I2C controller driver
+Status: four drivers (BMP280, PCF8591, DS18B20, HC-SR04) verified on a
+Raspberry Pi 5 over Linux. On seL4, the BMP280 driver and an i.MX I2C controller driver
 run in isolated Microkit domains on an RSB-3720, so far with no sensor
 connected (`sel4/README.md`).
 
@@ -76,6 +75,12 @@ offsets on the RP1 chip; `gpiodetect` and `gpioinfo` show which
 `/dev/gpiochipN` that is. `hcsr04-read --trig 23 --echo 24` uses BCM GPIO 23
 and 24. The common HC-SR04 runs at 5 V and drives ECHO at 5 V, so ECHO needs
 a divider (for example 1 kOhm over 2 kOhm) before a 3.3 V input.
+
+On a Raspberry Pi 5 (kernel `6.18.50+rpt-rpi-2712`, RP1 on
+`/dev/gpiochip0`, 2026-10-01), 300 readings at 5 Hz: the 253 taken with the
+target at rest had a median echo of 474 us, 1st to 99th percentile 468 to
+498 us, standard deviation 5.1 us. Distances followed a hand-moved target;
+one read in 300 failed with `EchoStuck` while it moved.
 
 ## Checks
 
