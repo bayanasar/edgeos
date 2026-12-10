@@ -65,12 +65,23 @@ const MAX_SPEED_MM_S: i64 = {
         set
     }
 };
+
+/// Distance in mm to the target: half the path sound covers in `width_ns` at
+/// `speed_mm_s`. `read` calls it, and the assertions below evaluate it, so
+/// they check this arithmetic, not a copy of it.
+const fn distance_mm(width_ns: i64, speed_mm_s: i64) -> i64 {
+    width_ns * speed_mm_s / 2 / 1_000_000_000
+}
+
+// raw, the width in ns as i32, is checked before narrowing, above. Evaluated
+// at build time, distance_mm fails to compile if it overflows i64 anywhere in
+// range: its largest magnitude is at the longest width and the fastest speed,
+// either sign, as it is linear in both.
 const _: () = {
-    // raw: the width in ns, as i32; checked before narrowing, above.
-    // The product of width and speed, as i64.
-    assert!(ECHO_LIMIT_NS.checked_mul(MAX_SPEED_MM_S).is_some());
+    let longest = distance_mm(ECHO_LIMIT_NS, MAX_SPEED_MM_S);
+    let reversed = distance_mm(ECHO_LIMIT_NS, -MAX_SPEED_MM_S);
     // value: the distance in mm, as i32.
-    assert!(ECHO_LIMIT_NS * MAX_SPEED_MM_S / 2 / 1_000_000_000 <= i32::MAX as i64);
+    assert!(longest <= i32::MAX as i64 && reversed >= i32::MIN as i64);
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,13 +198,13 @@ impl<G: Gpio> HcSr04<G> {
             .checked_sub(rise.timestamp)
             .filter(|&w| w > 0)
             .ok_or(Error::BadEdges)?;
-        if width_ns > ECHO_LIMIT.as_nanos() as i64 {
+        if width_ns > ECHO_LIMIT_NS {
             return Err(Error::EchoStuck);
         }
-        // At most 5e7 ns times at most about 1.3e10 mm/s (any i32 air
-        // temperature): no overflow, as the assertions by ECHO_LIMIT_NS
-        // check at build time.
-        let mm = width_ns * self.speed_mm_s / 2 / 1_000_000_000;
+        // 0 < width_ns <= ECHO_LIMIT_NS and |speed_mm_s| <= MAX_SPEED_MM_S, so
+        // this cannot overflow: the assertions by distance_mm check it at
+        // build time.
+        let mm = distance_mm(width_ns, self.speed_mm_s);
 
         let mut flags = if self.announce_epoch {
             Flags::NEW_EPOCH
@@ -502,7 +513,7 @@ mod tests {
         assert_eq!(edges(1_000, 500), Err(Error::BadEdges), "falls first");
         assert_eq!(edges(1_000, 1_000), Err(Error::BadEdges), "no width");
         assert_eq!(edges(-1, i64::MAX), Err(Error::BadEdges), "overflows");
-        let long = ECHO_LIMIT.as_nanos() as i64 + 1;
+        let long = ECHO_LIMIT_NS + 1;
         assert_eq!(edges(0, long), Err(Error::EchoStuck), "too long");
         assert_eq!(edges(0, 3_000_000_000), Err(Error::EchoStuck), "past i32");
     }
