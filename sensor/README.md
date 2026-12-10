@@ -4,9 +4,10 @@ Portable sensor drivers in Rust, written once and run on Linux, as isolated
 seL4 components, and against a fake bus in tests.
 
 Status: four drivers (BMP280, PCF8591, DS18B20, HC-SR04) verified on a
-Raspberry Pi 5 over Linux. On seL4, the BMP280 driver and an i.MX I2C
-controller driver run in isolated Microkit domains on an RSB-3720, so far
-with no sensor connected (`sel4/README.md`).
+Raspberry Pi 5 over Linux, the HC-SR04 through the Linux GPIO transport. On
+seL4, the BMP280 driver and an i.MX I2C controller driver run in isolated
+Microkit domains on an RSB-3720, so far with no sensor connected
+(`sel4/README.md`).
 
 | Crate | What it is |
 |---|---|
