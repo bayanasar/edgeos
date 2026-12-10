@@ -17,8 +17,10 @@ source "$script_dir/pins.sh"
 build=build-iommu-gate
 # QEMU with the ATS probe device (qemu-ats-probe/), built from the release
 # tarball, whose signature is by the QEMU release key CEACC9E1 5534EBAB
-# B82D3FA0 3353C9CE F108B584. It runs in the image above, which carries
-# Debian's QEMU and so the libraries it needs.
+# B82D3FA0 3353C9CE F108B584 (the check is recorded in iommu_gate/README.md,
+# Sources). It runs in the image above, which carries Debian's QEMU and so
+# the libraries it needs. A tarball build does not turn warnings into
+# errors by default; it does here, so the probe builds without a warning.
 qemu_version=10.0.11
 qemu_sha256=22e410fe784021c535756350a811ee78ae71356546ff90f5418493448a34b871
 qemu_src=qemu-ats/qemu-$qemu_version
@@ -60,8 +62,9 @@ if [[ $action == qemu ]]; then
     docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e "BUILD_JOBS=${BUILD_JOBS:-4}" \
         --mount "type=bind,src=$docker_workspace,dst=/work" -w "/work/$qemu_src" \
         "iommu-gate-qemu-build:$qemu_version" sh -c \
-        './configure --target-list=riscv64-softmmu --disable-docs --disable-tools \
-            --disable-user --disable-werror && make -j"$BUILD_JOBS"' \
+        'dpkg-query -W &&
+         ./configure --target-list=riscv64-softmmu --disable-docs --disable-tools \
+            --disable-user --enable-werror && make -j"$BUILD_JOBS"' \
         2>&1 | tee "$workspace/logs/qemu-ats.log" | tail -n 3
     [[ -x $workspace/$qemu_bin ]] || { echo "no $qemu_bin; see logs/qemu-ats.log" >&2; exit 1; }
 elif [[ $action == build ]]; then

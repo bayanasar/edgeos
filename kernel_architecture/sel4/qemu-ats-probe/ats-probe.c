@@ -20,6 +20,9 @@
  *                     an ATS completion gives it; 0 when refused
  *   0x28 COUNT    RO  requests sent
  *
+ * This file is BSD-3-Clause. It is only useful built into QEMU, and a
+ * QEMU built with it is under the GPL, version 2, as QEMU as a whole is.
+ *
  * SPDX-License-Identifier: BSD-3-Clause
  */
 

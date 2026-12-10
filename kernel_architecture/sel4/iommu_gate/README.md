@@ -9,7 +9,8 @@ whether it can reach the IOMMU's own structures, whether a revoked grant is
 really gone, and whether a grant's deadline takes the page back from a device
 that does not stop. Checks 26 to 31 give the second device to an untrusted
 driver in a process of its own, which holds no capability but its endpoint.
-The last checks send the IOMMU address translation requests (PCIe ATS).
+The last checks send the IOMMU address translation requests as a PCIe
+device with ATS would, though not over a PCIe link (see Limits).
 
 ## Run
 
@@ -223,6 +224,11 @@ behind it can reach, so that code belongs to the trusted computing base.
   marked as translated, page requests (PRI) and `ATS.INVAL` are not
   modelled, and the probe calls the model directly rather than over a PCIe
   link.
+- `qemu-ats-probe/ats-probe.c` is BSD-3-Clause, but it is only useful built
+  into QEMU, and a QEMU built with it is under the GPL, version 2, as QEMU
+  as a whole is.
+- The derived build image installs its packages from Debian at build time,
+  unpinned; the versions of every package in it go into the build log.
 - MSI delivery targets are RAM pages standing in for interrupt files. AIA is
   off because the seL4 platform uses the PLIC, so no IMSIC receives them.
   MRIF mode is untested.
@@ -241,3 +247,23 @@ behind it can reach, so that code belongs to the trusted computing base.
   reset state, context caching, fault reporting, `edu` DMA and MSI
   behaviour, and the memory map. `riscv_iommu_translate` in the first is
   where a request with no access flags is taken as an ATS request.
+- The QEMU 10.0.11 release tarball, pinned by SHA-256 in `iommu_gate.sh`.
+  Before the pin was written, its signature was checked against the QEMU
+  release key that [qemu.org/download](https://www.qemu.org/download/) names,
+  `CEACC9E15534EBABB82D3FA03353C9CEF108B584`, fetched from keys.openpgp.org.
+  Checked again on 2026-12-10 with GnuPG 2.4.7:
+
+  ```console
+  $ sha256sum qemu-10.0.11.tar.xz
+  22e410fe784021c535756350a811ee78ae71356546ff90f5418493448a34b871  qemu-10.0.11.tar.xz
+  $ gpg --verify qemu-10.0.11.tar.xz.sig qemu-10.0.11.tar.xz
+  gpg: Signature made Fri 26 Jun 2026 05:13:16 PM PDT
+  gpg:                using RSA key CEACC9E15534EBABB82D3FA03353C9CEF108B584
+  gpg: Good signature from "Michael Roth <michael.roth@amd.com>" [unknown]
+  gpg: WARNING: This key is not certified with a trusted signature!
+  gpg:          There is no indication that the signature belongs to the owner.
+  Primary key fingerprint: CEAC C9E1 5534 EBAB B82D  3FA0 3353 C9CE F108 B584
+  ```
+
+  The warning means only that no key of the checker's vouches for this one;
+  that it is QEMU's release key rests on the fingerprint qemu.org publishes.
