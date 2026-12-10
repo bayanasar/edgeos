@@ -40,7 +40,7 @@ target_compile_options(gate_driver PRIVATE -Wall -Werror)
 include(cpio)
 MakeCPIO(archive.o "$<TARGET_FILE:gate_driver>")
 
-add_executable(iommu_gate src/main.c src/pci.c src/riscv_iommu.c src/edu.c archive.o)
+add_executable(iommu_gate src/main.c src/pci.c src/riscv_iommu.c src/edu.c src/ats_probe.c archive.o)
 target_link_libraries(
     iommu_gate
     PUBLIC

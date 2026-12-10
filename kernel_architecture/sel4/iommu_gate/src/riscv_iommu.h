@@ -42,7 +42,7 @@ typedef struct {
 
 typedef struct {
     uint32_t cause;
-    uint32_t ttype;
+    uint32_t ttype; /* transaction type */
     uint32_t devid;
     uint64_t iotval;
 } iommu_fault_t;
@@ -52,8 +52,17 @@ enum {
     IOMMU_CAUSE_WR_FAULT_S = 15,
     IOMMU_CAUSE_DMA_DISABLED = 256,
     IOMMU_CAUSE_DDT_INVALID = 258,
+    IOMMU_CAUSE_TTYPE_BLOCKED = 260,
     IOMMU_CAUSE_MSI_INVALID = 262,
 };
+
+enum {
+    IOMMU_TTYPE_ATS_REQUEST = 8, /* PCIe ATS translation request */
+};
+
+/* Whether the IOMMU implements ATS. If it does, only a device context's
+ * EN_ATS bit refuses a device's translation requests. */
+bool riscv_iommu_has_ats(const riscv_iommu_t *m);
 
 /* Queues on, directory off: every inbound DMA is refused and reported. */
 int riscv_iommu_init(riscv_iommu_t *m, void *regs, ps_dma_man_t *dma);
@@ -79,6 +88,14 @@ int iommu_domain_set_msi(iommu_domain_t *d, uintptr_t msi_pt_pa, uintptr_t windo
 
 /* MSI page-table entry, basic mode: deliver to the interrupt file page. */
 uint64_t riscv_iommu_msi_pte(uintptr_t file_pa);
+
+/*
+ * Set or clear EN_ATS in the domain's device context and reload it. A
+ * device with ATS may translate an IOVA and keep the physical address, so
+ * the gate never sets it for an untrusted device; the checks set it only
+ * to show that the bit is what refuses the device's requests.
+ */
+int iommu_domain_set_ats(iommu_domain_t *d, bool on);
 
 /* Clear the leaf. With invalidate, also flush the IOTLB entry and wait
  * for completion, after which the device can no longer reach the page. */

@@ -18,6 +18,7 @@
 #define CAP_VERSION(c) ((c) & 0xff)
 #define CAP_SV39       (1ull << 9)
 #define CAP_MSI_FLAT   (1ull << 22)
+#define CAP_ATS        (1ull << 25)
 
 #define DDTP_MODE_MASK 0xfull
 #define DDTP_MODE_OFF  0
@@ -38,6 +39,7 @@
 #define ATP_PPN(pa)   ((uint64_t)(pa) >> 12)
 
 #define DC_TC_V         (1ull << 0)
+#define DC_TC_EN_ATS    (1ull << 1)
 #define DC_FSC_SV39     (8ull << 60)
 #define DC_TA_PSCID(p)  ((uint64_t)(p) << 12)
 #define DC_WORDS        8     /* extended format, 64 bytes */
@@ -300,6 +302,27 @@ int iommu_domain_set_msi(iommu_domain_t *d, uintptr_t msi_pt_pa, uintptr_t windo
      * second stage Bare) and are flushed as a whole. */
     if (cq_submit(m, CMD_IODIR_DDT | CMD_IODIR_DV | ((uint64_t)d->devid << 40), 0) ||
         cq_submit(m, CMD_IOTINVAL_GVMA | CMD_IOTINVAL_GV, 0)) {
+        return -1;
+    }
+    return cq_sync(m);
+}
+
+bool riscv_iommu_has_ats(const riscv_iommu_t *m)
+{
+    return (m->cap & CAP_ATS) != 0;
+}
+
+int iommu_domain_set_ats(iommu_domain_t *d, bool on)
+{
+    riscv_iommu_t *m = d->iommu;
+    if (on && !riscv_iommu_has_ats(m)) {
+        return -1;
+    }
+    uint64_t *dc = &m->ddt[d->devid * dc_words(m)];
+    fence();
+    dc[0] = on ? dc[0] | DC_TC_EN_ATS : dc[0] & ~DC_TC_EN_ATS;
+    fence();
+    if (cq_submit(m, CMD_IODIR_DDT | CMD_IODIR_DV | ((uint64_t)d->devid << 40), 0)) {
         return -1;
     }
     return cq_sync(m);

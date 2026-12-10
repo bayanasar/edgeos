@@ -1,14 +1,15 @@
 # DMA isolation gate on QEMU RISC-V
 
-Status: 31/31 checks pass on QEMU 10.0.11; emulated IOMMU only, no hardware · Updated: 2026-10-03
+Status: 35/35 checks pass on QEMU 10.0.11 built with an ATS test device; emulated IOMMU only, no hardware · Updated: 2026-12-10
 
 A seL4 root task that programs QEMU's RISC-V IOMMU (`riscv-iommu-pci`) and
 drives two QEMU `edu` devices as untrusted bus masters. It checks whether a
 device can read, write or deliver an interrupt outside what it was granted,
 whether it can reach the IOMMU's own structures, whether a revoked grant is
 really gone, and whether a grant's deadline takes the page back from a device
-that does not stop. The last checks give the second device to an untrusted
+that does not stop. Checks 26 to 31 give the second device to an untrusted
 driver in a process of its own, which holds no capability but its endpoint.
+The last checks send the IOMMU address translation requests (PCIe ATS).
 
 ## Run
 
@@ -16,9 +17,17 @@ Uses the workspace and pins of `sel4test.sh`; prepare it once:
 
 ```sh
 bash sel4test.sh prepare /tmp/sel4-work
+bash iommu_gate.sh qemu /tmp/sel4-work
 bash iommu_gate.sh build /tmp/sel4-work
 bash iommu_gate.sh test /tmp/sel4-work
 ```
+
+`qemu` builds QEMU 10.0.11 with the ATS test device (`qemu-ats-probe/`) into
+`qemu-ats/` in the workspace, once. It downloads the release tarball, checks
+its pinned SHA-256, and builds in a container derived from the pinned seL4
+image with the development headers added, which needs the network. The
+image's own QEMU, Debian's 10.0.11, ran the first 31 checks until
+2026-12-10; the self-built one passes them too.
 
 `build` copies this directory into the workspace, because the container sees
 only the workspace. The test saves the complete serial log to
@@ -29,8 +38,8 @@ line. Early exit, failure and timeout return nonzero. Overrides:
 default 120 seconds.
 
 QEMU configuration (`iommu_gate.sh`): `virt` without AIA, `rv64`, 1 hart,
-3072MiB, `riscv-iommu-pci` at 00:01.0, and `edu,dma_mask=0xffffffffff` at
-00:02.0 and 00:03.0. The wide DMA mask lets a device emit full physical
+3072MiB, `riscv-iommu-pci` at 00:01.0, `edu,dma_mask=0xffffffffff` at
+00:02.0 and 00:03.0, and `ats-probe` at 00:04.0. The wide DMA mask lets a device emit full physical
 addresses, as a hostile driver would. The deadline checks read the time from
 the machine's own goldfish RTC at `0x101000`.
 
@@ -76,6 +85,10 @@ queue empty.
 | The driver's device writes its own context, the command queue and its page-table root | each refused, cause 15; unchanged |
 | The driver's device reads the owner's secret page, then writes it out | refused, cause 13; nothing copied |
 | The owner revokes the driver's grant without asking it; the driver's device writes | refused, cause 15; page unchanged |
+| The IOMMU's capabilities | ATS implemented, so only the device context can refuse a request |
+| Translation request (ATS) for the device's own read-write grant, `EN_ATS` clear | refused, cause 260, transaction type 8 (ATS request), the IOVA reported; no address returned |
+| The same request with `EN_ATS` set, for an address inside the page | the page's physical address returned, read and write: the control |
+| The same request with `EN_ATS` cleared again | refused as before |
 
 The first check runs before the directory exists. 00:02.0 then gets a
 domain (read-write, read-only and scratch pages); 00:03.0 has no context
@@ -116,6 +129,32 @@ IOMMU's register page given to the driver (it shows up in the driver's list
 at `0x40000000`); the ASID pool left in the driver's CSpace; the device's own
 context page mapped into its domain; and no revoke.
 
+## Address translation requests
+
+A PCIe device with ATS asks the IOMMU to translate an IOVA and keeps the
+answer, a physical address, in its own translation cache. It then sends
+requests marked as translated, which the IOMMU does not check again. A
+device that may do this holds addresses the owner cannot revoke without its
+cooperation (an `ATS.INVAL` the device must honour), which is exactly what
+a grant's deadline must not depend on. `iommu_domain_attach` therefore
+leaves `EN_ATS` clear, and checks 32 to 35 show that the IOMMU then refuses
+the requests.
+
+No QEMU device can send one to the RISC-V IOMMU: QEMU 10.0 has no PCI
+interface for it, and the one later releases add, `pci_ats_request_translation`,
+the RISC-V IOMMU model does not implement. The model handles a request as a
+translation with no access flags and refuses it, cause 260, when `EN_ATS` is
+clear. `qemu-ats-probe/ats-probe.c` is a small PCI device that makes exactly
+that call for an IOVA it is given and reports the answer. It ignores the
+PCIe ATS capability, which it does not have: a device that breaks the rules
+is what the IOMMU must refuse. The control, with `EN_ATS` set for the probe's
+domain and nowhere else, shows that the probe works and that the bit is
+what refuses it: the same request then returns the page's physical address.
+
+Mutants checked on 2026-12-10, each failing the run at the check aimed at it
+and only there: every context published with `EN_ATS` set, and the change
+of `EN_ATS` made without reloading the cached context.
+
 ## Deadlines
 
 Every grant carries a deadline, and expiry takes the page back without the
@@ -153,6 +192,8 @@ the invalidation itself, not merely the page-table edit.
   window, bus mastering, and 64-bit MSI capability programming.
 - `edu.c`: identification, DMA engine (a transfer can be started and left
   running) and interrupt trigger.
+- `ats_probe.c`: the ATS test device's registers: send a request, read the
+  answer.
 - `driver.c`, `driver_protocol.h`: the untrusted driver process and its
   messages to the owner.
 
@@ -178,6 +219,10 @@ behind it can reach, so that code belongs to the trusted computing base.
   other work would take an alarm interrupt instead, as the zero-copy handoff
   does.
 - No PCIe switch: peer-to-peer routing and ACS are not modelled.
+- ATS is shown refused only as QEMU's model handles a request. Requests
+  marked as translated, page requests (PRI) and `ATS.INVAL` are not
+  modelled, and the probe calls the model directly rather than over a PCIe
+  link.
 - MSI delivery targets are RAM pages standing in for interrupt files. AIA is
   off because the seL4 platform uses the PLIC, so no IMSIC receives them.
   MRIF mode is untested.
@@ -194,4 +239,5 @@ behind it can reach, so that code belongs to the trusted computing base.
   [`hw/misc/edu.c`](https://github.com/qemu/qemu/blob/v10.0.11/hw/misc/edu.c)
   and [`hw/riscv/virt.c`](https://github.com/qemu/qemu/blob/v10.0.11/hw/riscv/virt.c):
   reset state, context caching, fault reporting, `edu` DMA and MSI
-  behaviour, and the memory map.
+  behaviour, and the memory map. `riscv_iommu_translate` in the first is
+  where a request with no access flags is taken as an ATS request.

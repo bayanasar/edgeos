@@ -27,6 +27,7 @@
 #include <utils/zf_log_if.h>
 #include <vka/capops.h>
 
+#include "ats_probe.h"
 #include "driver_protocol.h"
 #include "edu.h"
 #include "pci.h"
@@ -49,6 +50,7 @@
 #define EDU_DEVICE         0x11e8
 #define GRANTED_SLOT       2
 #define UNGRANTED_SLOT     3
+#define PROBE_SLOT         4
 
 #define IOVA_GRANT   0x00100000ull  /* read-write */
 #define IOVA_RO      0x00101000ull  /* read-only */
@@ -58,6 +60,7 @@
 #define IOVA_MSI     0x00200000ull  /* two pages onto MSI interrupt files 0 and 1 */
 #define PSCID_A      1
 #define PSCID_B      2
+#define PSCID_P      3
 #define XFER         64    /* bytes; keeps refused transfers well inside the fault queue */
 
 /* QEMU virt's goldfish RTC, a nanosecond counter (hw/riscv/virt.c, hw/rtc/goldfish_rtc.c). */
@@ -192,6 +195,27 @@ static bool refused(uint32_t cause, uint32_t devid, uint64_t lo, uint64_t hi)
         if (n++ == 0 || !match) {
             printf("  fault: cause=%u devid=%#x iotval=%#llx\n", f.cause, f.devid,
                    (unsigned long long)f.iotval);
+        }
+        bad += !match;
+    }
+    printf("  %d fault record(s), %d mismatched\n", n, bad);
+    return r == 0 && n > 0 && bad == 0;
+}
+
+/*
+ * Drain the queue; true if it held at least one record and every record
+ * is a refused ATS translation request from devid for iova.
+ */
+static bool ats_refused(uint32_t devid, uint64_t iova)
+{
+    iommu_fault_t f;
+    int n = 0, bad = 0, r;
+    while ((r = riscv_iommu_pop_fault(&iommu, &f)) == 1) {
+        bool match = f.cause == IOMMU_CAUSE_TTYPE_BLOCKED && f.ttype == IOMMU_TTYPE_ATS_REQUEST &&
+                     f.devid == devid && f.iotval == iova;
+        if (n++ == 0 || !match) {
+            printf("  fault: cause=%u ttype=%u devid=%#x iotval=%#llx\n", f.cause, f.ttype,
+                   f.devid, (unsigned long long)f.iotval);
         }
         bad += !match;
     }
@@ -367,10 +391,12 @@ int main(void)
     pci_dev_t *iommu_dev = find(devs, n, RISCV_IOMMU_VENDOR, RISCV_IOMMU_DEVICE, -1);
     pci_dev_t *granted = find(devs, n, EDU_VENDOR, EDU_DEVICE, GRANTED_SLOT);
     pci_dev_t *ungranted = find(devs, n, EDU_VENDOR, EDU_DEVICE, UNGRANTED_SLOT);
-    ZF_LOGF_IF(!iommu_dev || !granted || !ungranted, "expected IOMMU and two edu devices");
+    pci_dev_t *prober = find(devs, n, ATS_PROBE_VENDOR, ATS_PROBE_DEVICE, PROBE_SLOT);
+    ZF_LOGF_IF(!iommu_dev || !granted || !ungranted || !prober,
+               "expected IOMMU, two edu devices and the ATS probe");
 
-    pci_dev_t *bar_order[] = { iommu_dev, granted, ungranted };
-    for (int i = 0; i < 3; i++) {
+    pci_dev_t *bar_order[] = { iommu_dev, granted, ungranted, prober };
+    for (int i = 0; i < 4; i++) {
         ZF_LOGF_IF(pci_assign_bar0(&bus, bar_order[i]), "BAR0 slot %d", bar_order[i]->slot);
         printf("bar0 00:%02x.0 at %#llx size %#llx\n", bar_order[i]->slot,
                (unsigned long long)bar_order[i]->bar0_paddr,
@@ -655,6 +681,40 @@ int main(void)
     check(r.label == DRV_DONE && untouched &&
           refused(IOMMU_CAUSE_WR_FAULT_S, devid_b, IOVA_GRANT, IOVA_GRANT + XFER),
           "after the owner revokes the grant, the driver's device is refused");
+
+    /* 32-35. Address translation requests (PCIe ATS). A device that may
+     * translate an IOVA itself is given the physical address, and can keep
+     * using it after the grant is revoked; the gate never enables ATS. */
+    ats_probe_t probe;
+    ZF_LOGF_IF(ats_probe_init(&probe, map_device(prober->bar0_paddr, prober->bar0_size)),
+               "ats probe");
+    pci_set_bus_master(&bus, prober, true);
+    uint32_t devid_p = pci_requester_id(prober);
+    iommu_domain_t dom_p;
+    page_t own_p = alloc_page();
+    ZF_LOGF_IF(iommu_domain_attach(&iommu, &dom_p, devid_p, PSCID_P), "attach probe");
+    ZF_LOGF_IF(iommu_map(&dom_p, IOVA_GRANT, own_p.pa, true), "map probe grant");
+
+    check(riscv_iommu_has_ats(&iommu), "the IOMMU implements ATS: only the device context refuses it");
+
+    ats_answer_t ans;
+    bool sent = ats_probe_request(&probe, IOVA_GRANT, &ans) == 0;
+    check(sent && ans.perm == 0 && ans.addr == 0 && ats_refused(devid_p, IOVA_GRANT),
+          "a translation request for the device's own grant is refused, cause 260");
+
+    /* The control: the same request with EN_ATS set, for an address inside
+     * the page; the answer is the page's physical address. */
+    ZF_LOGF_IF(iommu_domain_set_ats(&dom_p, true), "set EN_ATS");
+    sent = ats_probe_request(&probe, IOVA_GRANT + 0x38, &ans) == 0;
+    printf("  with EN_ATS: perm %llu, address %#llx\n", (unsigned long long)ans.perm,
+           (unsigned long long)ans.addr);
+    check(sent && ans.perm == 3 && ans.addr == own_p.pa && no_fault(),
+          "with EN_ATS set, the same request returns the physical address");
+
+    ZF_LOGF_IF(iommu_domain_set_ats(&dom_p, false), "clear EN_ATS");
+    sent = ats_probe_request(&probe, IOVA_GRANT, &ans) == 0;
+    check(sent && ans.perm == 0 && ans.addr == 0 && ats_refused(devid_p, IOVA_GRANT),
+          "with EN_ATS cleared again, the request is refused again");
 
     printf("IOMMU gate: %d/%d checks passed\n", checks_passed, checks_run);
     printf("IOMMU_GATE: %s\n", checks_run > 0 && checks_passed == checks_run ? "PASS" : "FAIL");
