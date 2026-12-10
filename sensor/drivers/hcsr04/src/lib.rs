@@ -47,6 +47,8 @@ pub enum Error {
     EchoStuck,
     /// Edges kept arriving while the driver waited for the line to settle.
     Noisy,
+    /// The echo's falling edge is not timestamped after its rising edge.
+    BadEdges,
     /// The clock cannot represent the deadline.
     Clock,
 }
@@ -142,7 +144,19 @@ impl<G: Gpio> HcSr04<G> {
         self.last_trigger = Some(clock.now());
 
         let (rise, fall) = self.echo_edges(clock)?;
-        let width_ns = fall.timestamp - rise.timestamp;
+        // The timestamps come from the transport, which may be in another
+        // protection domain: check the width rather than trust the deadline
+        // in echo_edges to have bounded it.
+        let width_ns = fall
+            .timestamp
+            .checked_sub(rise.timestamp)
+            .filter(|&w| w > 0)
+            .ok_or(Error::BadEdges)?;
+        if width_ns > ECHO_LIMIT.as_nanos() as i64 {
+            return Err(Error::EchoStuck);
+        }
+        // At most 5e7 ns times at most about 1.3e10 mm/s (any i32 air
+        // temperature): no overflow.
         let mm = width_ns * self.speed_mm_s / 2 / 1_000_000_000;
 
         let mut flags = if self.announce_epoch {
@@ -155,7 +169,8 @@ impl<G: Gpio> HcSr04<G> {
         }
         let mut ch = [Channel::default(); MAX_CHANNELS];
         ch[0] = Channel {
-            // Both fit: the echo is at most ECHO_LIMIT, 5e7 ns and about 8.6 m.
+            // Both fit, as the width is checked above: at most ECHO_LIMIT,
+            // 5e7 ns, and at most about 3.3e8 mm.
             raw: width_ns as i32,
             value: mm as i32,
             unit: Unit::Metre as u16,
@@ -394,6 +409,66 @@ mod tests {
             .outcomes
             .extend([Some(BusError::Overflow); DRAIN_LIMIT]);
         assert_eq!(s.read(&*clock), Err(Error::Noisy));
+    }
+
+    /// A transport that answers the trigger pulse with the given edges, as
+    /// they are, whatever their timestamps.
+    struct Edges {
+        edges: Vec<(u8, i64)>,
+        trig_high: bool,
+        armed: bool,
+    }
+
+    impl Gpio for Edges {
+        fn configure(&mut self, _: u32, _: LineConfig) -> Result<(), BusError> {
+            Ok(())
+        }
+        fn set(&mut self, line: u32, high: bool) -> Result<(), BusError> {
+            if line == TRIG {
+                self.armed |= self.trig_high && !high;
+                self.trig_high = high;
+            }
+            Ok(())
+        }
+        fn get(&mut self, _: u32) -> Result<bool, BusError> {
+            Ok(false)
+        }
+        fn wait_edges(&mut self, out: &mut [GpioEvent], _: Instant) -> Result<usize, BusError> {
+            if !std::mem::take(&mut self.armed) {
+                return Err(BusError::Timeout);
+            }
+            let n = self.edges.len();
+            for (o, &(level, timestamp)) in out.iter_mut().zip(&self.edges) {
+                *o = GpioEvent {
+                    timestamp,
+                    line: ECHO,
+                    level,
+                    ..GpioEvent::default()
+                };
+            }
+            Ok(n)
+        }
+    }
+
+    fn edges(rise: i64, fall: i64) -> Result<Sample, Error> {
+        let clock = FakeClock::new();
+        let gpio = Edges {
+            edges: vec![(1, rise), (0, fall)],
+            trig_high: false,
+            armed: false,
+        };
+        HcSr04::new(gpio, TRIG, ECHO, 7, 1).read(&clock)
+    }
+
+    #[test]
+    fn edge_timestamps_that_no_echo_has_are_refused() {
+        assert!(edges(1_000, 1_000 + width_for(1_000).as_nanos() as i64).is_ok());
+        assert_eq!(edges(1_000, 500), Err(Error::BadEdges), "falls first");
+        assert_eq!(edges(1_000, 1_000), Err(Error::BadEdges), "no width");
+        assert_eq!(edges(-1, i64::MAX), Err(Error::BadEdges), "overflows");
+        let long = ECHO_LIMIT.as_nanos() as i64 + 1;
+        assert_eq!(edges(0, long), Err(Error::EchoStuck), "too long");
+        assert_eq!(edges(0, 3_000_000_000), Err(Error::EchoStuck), "past i32");
     }
 
     #[test]
