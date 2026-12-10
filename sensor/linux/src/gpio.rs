@@ -150,8 +150,13 @@ fn line_flags(c: LineConfig) -> Result<u64, BusError> {
 
 /// The edge an event reports, and whether its line sequence number shows
 /// events dropped since `last` (0 before the first event).
+///
+/// The kernel numbers each request's events on a line from 1: the request's
+/// line state starts zeroed and the edge handler increments `line_seqno`
+/// before reporting it (drivers/gpio/gpiolib-cdev.c). So the first event
+/// is 1 unless events were dropped before the first read.
 fn convert(e: &LineEvent, last: u32) -> (GpioEvent, bool) {
-    let lost = last != 0 && e.line_seqno != last.wrapping_add(1);
+    let lost = e.line_seqno != last.wrapping_add(1);
     let ev = GpioEvent {
         timestamp: e.timestamp_ns as i64,
         line: e.offset,
@@ -391,6 +396,7 @@ mod tests {
         assert_eq!(convert(&e(2, 2), 1).0.level, 0);
         assert!(!convert(&e(2, 2), 1).1);
         assert!(convert(&e(2, 4), 2).1, "event 3 was dropped");
+        assert!(convert(&e(1, 3), 0).1, "events 1 and 2 were dropped");
         assert!(!convert(&e(1, 0), u32::MAX).1, "the counter wraps");
     }
 
