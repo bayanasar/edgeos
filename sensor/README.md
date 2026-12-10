@@ -78,10 +78,10 @@ and 24. The common HC-SR04 runs at 5 V and drives ECHO at 5 V, so ECHO needs
 a divider (for example 1 kOhm over 2 kOhm) before a 3.3 V input.
 
 Measured when the driver was added, on a Raspberry Pi 5 (kernel
-`6.18.50+rpt-rpi-2712`, RP1 on `/dev/gpiochip0`), 300 readings at 5 Hz: the 253 taken with the
-target at rest had a median echo of 474 us, 1st to 99th percentile 468 to
-498 us, standard deviation 5.1 us. Distances followed a hand-moved target;
-one read in 300 failed with `EchoStuck` while it moved.
+`6.18.50+rpt-rpi-2712`, RP1 on `/dev/gpiochip0`), 300 readings at 5 Hz: the
+253 taken with the target at rest had a median echo of 474 us, 1st to 99th
+percentile 468 to 498 us, standard deviation 5.1 us. Distances followed a
+hand-moved target; one read in 300 failed with `EchoStuck` while it moved.
 
 ## Checks
 
