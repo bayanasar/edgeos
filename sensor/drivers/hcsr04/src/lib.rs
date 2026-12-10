@@ -38,6 +38,41 @@ const DRAIN_LIMIT: usize = 16;
 /// Speed of sound in dry air at 20 degC, from c = 331.3 + 0.606 T m/s.
 pub const SPEED_OF_SOUND_20C_MM_S: i64 = 343_420;
 
+/// An air temperature in 0.01 degC, as a thermometer reports it.
+pub type CentiCelsius = i32;
+
+/// Speed of sound in mm/s at `centi_c`: 331.3 + 0.606 T m/s.
+const fn speed_of_sound_mm_s(centi_c: CentiCelsius) -> i64 {
+    331_300 + 606 * centi_c as i64 / 100
+}
+
+// The width arithmetic in `read` has no overflow checks of its own. These
+// hold it to that at build time: if ECHO_LIMIT, the temperature type or the
+// speed formula changes so that a product or a cast could overflow, the
+// crate no longer compiles.
+const _: () = assert!(ECHO_LIMIT.as_nanos() <= i32::MAX as u128);
+const ECHO_LIMIT_NS: i64 = ECHO_LIMIT.as_nanos() as i64;
+// The `as i64` in speed_of_sound_mm_s widens; it must never truncate.
+const _: () = assert!(CentiCelsius::BITS < i64::BITS);
+const MAX_SPEED_MM_S: i64 = {
+    let low = speed_of_sound_mm_s(CentiCelsius::MIN).abs();
+    let high = speed_of_sound_mm_s(CentiCelsius::MAX).abs();
+    let set = if low > high { low } else { high };
+    // The default speed, used until a temperature is set.
+    if SPEED_OF_SOUND_20C_MM_S.abs() > set {
+        SPEED_OF_SOUND_20C_MM_S.abs()
+    } else {
+        set
+    }
+};
+const _: () = {
+    // raw: the width in ns, as i32; checked before narrowing, above.
+    // The product of width and speed, as i64.
+    assert!(ECHO_LIMIT_NS.checked_mul(MAX_SPEED_MM_S).is_some());
+    // value: the distance in mm, as i32.
+    assert!(ECHO_LIMIT_NS * MAX_SPEED_MM_S / 2 / 1_000_000_000 <= i32::MAX as i64);
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Bus(BusError),
@@ -95,8 +130,8 @@ impl<G: Gpio> HcSr04<G> {
 
     /// Sets the speed of sound from the air temperature in 0.01 degC, as a
     /// thermometer reports it: 331.3 + 0.606 T m/s.
-    pub fn set_air_temperature(&mut self, centi_c: i32) {
-        self.speed_mm_s = 331_300 + 606 * i64::from(centi_c) / 100;
+    pub fn set_air_temperature(&mut self, centi_c: CentiCelsius) {
+        self.speed_mm_s = speed_of_sound_mm_s(centi_c);
     }
 
     pub fn speed_of_sound_mm_s(&self) -> i64 {
@@ -156,7 +191,8 @@ impl<G: Gpio> HcSr04<G> {
             return Err(Error::EchoStuck);
         }
         // At most 5e7 ns times at most about 1.3e10 mm/s (any i32 air
-        // temperature): no overflow.
+        // temperature): no overflow, as the assertions by ECHO_LIMIT_NS
+        // check at build time.
         let mm = width_ns * self.speed_mm_s / 2 / 1_000_000_000;
 
         let mut flags = if self.announce_epoch {
@@ -170,7 +206,7 @@ impl<G: Gpio> HcSr04<G> {
         let mut ch = [Channel::default(); MAX_CHANNELS];
         ch[0] = Channel {
             // Both fit, as the width is checked above: at most ECHO_LIMIT,
-            // 5e7 ns, and at most about 3.3e8 mm.
+            // 5e7 ns, and at most about 3.3e8 mm (checked at build time).
             raw: width_ns as i32,
             value: mm as i32,
             unit: Unit::Metre as u16,
