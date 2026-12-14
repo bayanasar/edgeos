@@ -11,7 +11,7 @@ steps:
   - wait-serial: 'dht22 humidity=57.5 %RH temperature=31.5 degC'
   - wait-serial: 'hcsr04 distance=1.454 m'
   - wait-serial: 'ds18b20 temperature=21.5000 degC'
-  - wait-serial: 'mpu6050 raw accel=8192,-4096,16384 gyro=1310,-3930,0 temperature=-4260'
+  - wait-serial: 'mpu6050 raw accel=8192,-4096,16384 gyro=1310,-3930,0 temperature=-4260 saturated=0'
   - wait-serial: 'mpu6050 accel=4.903325,-2.451663,9.806650 m/s2 gyro=0.174533,-0.523599,0.000000 rad/s temperature=24.003 degC'
   - wait-serial: 'round=1 end'
   # Below zero, where both sensors switch to a sign encoding.
@@ -42,5 +42,6 @@ steps:
       value: -10
   - wait-serial: 'dht22 humidity=39.0 %RH temperature=-7.5 degC'
   - wait-serial: 'ds18b20 temperature=-10.1250 degC'
-  - wait-serial: 'mpu6050 raw accel=-32768,-4096,16384 gyro=1310,-3930,32750 temperature=-15820'
+  # -2 g is exactly -32768, the end of the word: the driver flags it.
+  - wait-serial: 'mpu6050 raw accel=-32768,-4096,16384 gyro=1310,-3930,32750 temperature=-15820 saturated=1'
   - wait-serial: 'mpu6050 accel=-19.613300,-2.451663,9.806650 m/s2 gyro=0.174533,-0.523599,4.363323 rad/s temperature=-9.997 degC'

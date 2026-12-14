@@ -10,7 +10,7 @@
 //! dht22 humidity=57.5 %RH temperature=31.5 degC
 //! hcsr04 distance=1.454 m
 //! ds18b20 temperature=21.5000 degC
-//! mpu6050 raw accel=8192,-4096,16384 gyro=1310,-3930,0 temperature=-4260
+//! mpu6050 raw accel=8192,-4096,16384 gyro=1310,-3930,0 temperature=-4260 saturated=0
 //! mpu6050 accel=4.903325,-2.451663,9.806650 m/s2 gyro=0.174533,-0.523599,0.000000 rad/s temperature=24.003 degC
 //! encoder detent=+1
 //! round=1 end
@@ -26,7 +26,7 @@ use core::time::Duration;
 
 use rp2040_hal::entry;
 use sensor_core::bus::Clock;
-use sensor_core::sample::{EventType, Sample};
+use sensor_core::sample::{EventType, Flags, Sample};
 use sensor_dht::{Dht, Model};
 use sensor_ds18b20::Ds18b20;
 use sensor_encoder::{Encoder, Pins, Steps};
@@ -62,8 +62,15 @@ fn imu_lines(console: &mut Console, s: &Sample) {
     }
     let _ = writeln!(
         console,
-        "mpu6050 raw accel={},{},{} gyro={},{},{} temperature={}",
-        ch[0].raw, ch[1].raw, ch[2].raw, ch[3].raw, ch[4].raw, ch[5].raw, ch[6].raw
+        "mpu6050 raw accel={},{},{} gyro={},{},{} temperature={} saturated={}",
+        ch[0].raw,
+        ch[1].raw,
+        ch[2].raw,
+        ch[3].raw,
+        ch[4].raw,
+        ch[5].raw,
+        ch[6].raw,
+        u8::from(Flags(s.flags).contains(Flags::SATURATED))
     );
     let d = |i: usize| Decimal(ch[i].value, ch[i].exp);
     let _ = writeln!(

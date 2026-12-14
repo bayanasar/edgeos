@@ -674,7 +674,8 @@ impl PicoI2c {
         BusError::Timeout
     }
 
-    /// Queues one command once the transmit FIFO is empty.
+    /// Writes one command to IC_DATA_CMD. The caller waits for it to go out
+    /// (or come in) before the next.
     fn push(cmd: u32) {
         i2c0().ic_data_cmd().write(|w| unsafe { w.bits(cmd) });
     }
