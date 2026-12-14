@@ -14,7 +14,9 @@
 //!
 //! Each line has its own kernel queue, so a wait reads every ready queue
 //! whole and merges the events by timestamp before handing out the oldest;
-//! the rest are kept for the next call. Reading part of one queue could hand
+//! the rest are kept for the next call, so the transport is not empty after
+//! a wait that filled `out`: a caller that wants every pending edge waits
+//! until [`BusError::Timeout`]. Reading part of one queue could hand
 //! a line's later edges to the caller before another line's earlier ones,
 //! and a quadrature decoder would count those in the wrong direction. The
 //! kernel stamps an edge in its interrupt handler and queues it from a

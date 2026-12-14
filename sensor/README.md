@@ -91,7 +91,9 @@ hand-moved target; one read in 300 failed with `EchoStuck` while it moved.
 
 `encoder-read --clk 17 --dt 27 --sw 22` prints each detent (+1 clockwise,
 -1 counter-clockwise) and each press and release; start it with the shaft
-at rest, since the resting levels define the detents. `--steps 2` or `1`
+at rest, since the resting levels define the detents. A press and a
+release are changes, so a switch already held at the start shows nothing
+until it is released. `--steps 2` or `1`
 suits encoders with two detents per quadrature cycle or none. Power the
 module from 3.3 V: its pull-ups go to its supply pin.
 
