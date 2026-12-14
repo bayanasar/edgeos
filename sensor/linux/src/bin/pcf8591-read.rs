@@ -7,8 +7,8 @@
 use std::process::ExitCode;
 
 use sensor_core::bus::Clock;
-use sensor_linux::{LinuxI2c, MonotonicClock, ReadArgs, decimal};
-use sensor_pcf8591::{BASE_ADDR, Pcf8591};
+use sensor_linux::{LinuxI2c, MonotonicClock, ReadArgs, channels, decimal, exit_status};
+use sensor_pcf8591::{BASE_ADDR, INPUTS, Pcf8591};
 
 const USAGE: &str = "usage: pcf8591-read [--bus N] [--addr 0x48] [--count N] [--interval-ms N]";
 const VREF_MV: u16 = 3300;
@@ -32,29 +32,38 @@ fn main() -> ExitCode {
     let mut adc = Pcf8591::new(i2c, args.addr, VREF_MV, 33, 1);
     let start = clock.now();
     let mut next = start;
-    let mut n = 0u64;
+    let (mut n, mut failed) = (0u64, 0u64);
     while args.count.is_none_or(|c| n < c) {
         clock.sleep_until(next);
         match adc.read(&clock) {
-            Ok(s) => {
-                let line: Vec<String> = s
-                    .channels()
-                    .unwrap_or(&[])
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| format!("AIN{i}={} V ({:>3})", decimal(c.value, c.exp), c.raw))
-                    .collect();
-                println!(
-                    "seq={:<4} t={:>7} ms  {}",
-                    s.seq,
-                    (s.timestamp - start.as_nanos()) / 1_000_000,
-                    line.join("  ")
-                );
+            Ok(s) => match channels(&s, INPUTS) {
+                Ok(ch) => {
+                    let line: Vec<String> = ch
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| {
+                            format!("AIN{i}={} V ({:>3})", decimal(c.value, c.exp), c.raw)
+                        })
+                        .collect();
+                    println!(
+                        "seq={:<4} t={:>7} ms  {}",
+                        s.seq,
+                        (s.timestamp - start.as_nanos()) / 1_000_000,
+                        line.join("  ")
+                    );
+                }
+                Err(e) => {
+                    failed += 1;
+                    eprintln!("read failed: {e}");
+                }
+            },
+            Err(e) => {
+                failed += 1;
+                eprintln!("read failed: {e:?}");
             }
-            Err(e) => eprintln!("read failed: {e:?}"),
         }
         n += 1;
         next = next.checked_add(args.interval).expect("clock range");
     }
-    ExitCode::SUCCESS
+    exit_status(n, failed)
 }

@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use sensor_bmp280::{ADDR_SDO_LOW, Bmp280};
 use sensor_core::bus::Clock;
-use sensor_linux::{LinuxI2c, MonotonicClock, ReadArgs, decimal};
+use sensor_linux::{LinuxI2c, MonotonicClock, ReadArgs, channels, decimal, exit_status};
 
 const USAGE: &str = "usage: bmp280-read [--bus N] [--addr 0x76] [--count N] [--interval-ms N]";
 
@@ -37,24 +37,32 @@ fn main() -> ExitCode {
     }
     let start = clock.now();
     let mut next = start;
-    let mut n = 0u64;
+    let (mut n, mut failed) = (0u64, 0u64);
     while args.count.is_none_or(|c| n < c) {
         clock.sleep_until(next);
         match sensor.read(&clock) {
-            Ok(s) => {
-                let ch = s.channels().unwrap_or(&[]);
-                println!(
-                    "seq={:<4} t={:>7} ms  pressure={} Pa  temperature={} degC",
-                    s.seq,
-                    (s.timestamp - start.as_nanos()) / 1_000_000,
-                    decimal(ch[0].value, ch[0].exp),
-                    decimal(ch[1].value, ch[1].exp),
-                );
+            Ok(s) => match channels(&s, 2) {
+                Ok(ch) => {
+                    println!(
+                        "seq={:<4} t={:>7} ms  pressure={} Pa  temperature={} degC",
+                        s.seq,
+                        (s.timestamp - start.as_nanos()) / 1_000_000,
+                        decimal(ch[0].value, ch[0].exp),
+                        decimal(ch[1].value, ch[1].exp),
+                    );
+                }
+                Err(e) => {
+                    failed += 1;
+                    eprintln!("read failed: {e}");
+                }
+            },
+            Err(e) => {
+                failed += 1;
+                eprintln!("read failed: {e:?}");
             }
-            Err(e) => eprintln!("read failed: {e:?}"),
         }
         n += 1;
         next = next.checked_add(args.interval).expect("clock range");
     }
-    ExitCode::SUCCESS
+    exit_status(n, failed)
 }

@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use sensor_core::bus::Clock;
 use sensor_core::sample::Flags;
 use sensor_dht::{Dht, FrameInfo, Model};
-use sensor_linux::{LinuxGpio, MonotonicClock, decimal};
+use sensor_linux::{LinuxGpio, MonotonicClock, channels, decimal, exit_status};
 
 const USAGE: &str =
     "usage: dht-read --model dht11|dht22 [--chip PATH] [--line N] [--count N] [--verbose]";
@@ -106,8 +106,15 @@ fn main() -> ExitCode {
     while args.count.is_none_or(|c| ok + failed < c) {
         match sensor.read(&clock) {
             Ok(s) => {
+                let ch = match channels(&s, 2) {
+                    Ok(ch) => ch,
+                    Err(e) => {
+                        failed += 1;
+                        eprintln!("read failed: {e}");
+                        continue;
+                    }
+                };
                 ok += 1;
-                let ch = s.channels().unwrap_or(&[]);
                 let mut notes = String::new();
                 if s.flags().contains(Flags::STALE) {
                     notes.push_str("  (previous measurement)");
@@ -133,5 +140,5 @@ fn main() -> ExitCode {
         }
     }
     println!("ok={ok} failed={failed}");
-    ExitCode::SUCCESS
+    exit_status(ok + failed, failed)
 }

@@ -13,7 +13,7 @@ use std::time::Duration;
 use sensor_core::bus::Clock;
 use sensor_core::sample::Flags;
 use sensor_hcsr04::HcSr04;
-use sensor_linux::{LinuxGpio, MonotonicClock, decimal};
+use sensor_linux::{LinuxGpio, MonotonicClock, channels, decimal, exit_status};
 
 const USAGE: &str = "usage: hcsr04-read [--chip PATH] [--trig N] [--echo N] [--temp-c N] \
                      [--count N] [--interval-ms N]";
@@ -82,29 +82,37 @@ fn main() -> ExitCode {
     }
     let start = clock.now();
     let mut next = start;
-    let mut n = 0u64;
+    let (mut n, mut failed) = (0u64, 0u64);
     while args.count.is_none_or(|c| n < c) {
         clock.sleep_until(next);
         match sensor.read(&clock) {
-            Ok(s) => {
-                let ch = s.channels().unwrap_or(&[]);
-                let note = if s.flags().contains(Flags::SATURATED) {
-                    "  (outside 2 cm to 4 m)"
-                } else {
-                    ""
-                };
-                println!(
-                    "seq={:<4} t={:>7} ms  distance={} m  echo={} us{note}",
-                    s.seq,
-                    (s.timestamp - start.as_nanos()) / 1_000_000,
-                    decimal(ch[0].value, ch[0].exp),
-                    ch[0].raw / 1_000,
-                );
+            Ok(s) => match channels(&s, 1) {
+                Ok(ch) => {
+                    let note = if s.flags().contains(Flags::SATURATED) {
+                        "  (outside 2 cm to 4 m)"
+                    } else {
+                        ""
+                    };
+                    println!(
+                        "seq={:<4} t={:>7} ms  distance={} m  echo={} us{note}",
+                        s.seq,
+                        (s.timestamp - start.as_nanos()) / 1_000_000,
+                        decimal(ch[0].value, ch[0].exp),
+                        ch[0].raw / 1_000,
+                    );
+                }
+                Err(e) => {
+                    failed += 1;
+                    eprintln!("read failed: {e}");
+                }
+            },
+            Err(e) => {
+                failed += 1;
+                eprintln!("read failed: {e:?}");
             }
-            Err(e) => eprintln!("read failed: {e:?}"),
         }
         n += 1;
         next = next.checked_add(args.interval).expect("clock range");
     }
-    ExitCode::SUCCESS
+    exit_status(n, failed)
 }

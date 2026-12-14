@@ -64,6 +64,12 @@ cargo build --release --target aarch64-unknown-linux-musl -p sensor-linux --bin 
 ./bmp280-read --bus 1 --addr 0x76 --count 10 --interval-ms 1000
 ```
 
+A reading a sampling tool (all but `encoder-read`) could not take is
+reported on stderr as `read failed:`, and the run goes on. A run that ends
+(`--count`) exits with status 1 if any reading failed, after saying how
+many, so a script can tell a clean run from one that lost readings.
+`encoder-read` stops at its first error, with status 1.
+
 The user needs access to `/dev/i2c-1` (the `i2c` group on Raspberry Pi OS),
 and I2C must be enabled (`raspi-config nonint do_i2c 0`). `mpu6050-read
 --bus 1` reads an MPU-6050 at 0x68 (AD0 low; `--addr 0x69` with AD0 high)

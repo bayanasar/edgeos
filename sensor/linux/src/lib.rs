@@ -9,9 +9,11 @@
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
+use std::process::ExitCode;
 use std::time::Duration;
 
 use sensor_core::bus::{BusError, Clock, I2c, Instant};
+use sensor_core::sample::{Channel, Sample};
 
 mod gpio;
 mod w1;
@@ -195,6 +197,31 @@ impl ReadArgs {
     }
 }
 
+/// A sample's channels, if it carries at least `n`. The read tools index
+/// them, so a record that does not hold what its driver promises is
+/// reported as a failed read instead of a panic.
+pub fn channels(s: &Sample, n: usize) -> Result<&[Channel], String> {
+    match s.channels() {
+        Some(ch) if ch.len() >= n => Ok(ch),
+        Some(ch) => Err(format!("sample has {} channels, expected {n}", ch.len())),
+        None => Err(format!(
+            "sample has an invalid channel count {}",
+            s.nchannels
+        )),
+    }
+}
+
+/// How a read tool ends: success if no read failed, otherwise the count on
+/// stderr and failure, so a script sees a run that lost readings.
+pub fn exit_status(reads: u64, failed: u64) -> ExitCode {
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("{failed} of {reads} reads failed");
+        ExitCode::FAILURE
+    }
+}
+
 /// Formats `value * 10^exp` without floating point.
 pub fn decimal(value: i32, exp: i8) -> String {
     let v = i64::from(value);
@@ -214,6 +241,30 @@ pub fn decimal(value: i32, exp: i8) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channels_reports_a_short_or_invalid_sample_instead_of_panicking() {
+        let mut s = Sample {
+            nchannels: 2,
+            ..Sample::default()
+        };
+        assert_eq!(channels(&s, 2).map(<[Channel]>::len), Ok(2));
+        assert_eq!(
+            channels(&s, 7),
+            Err("sample has 2 channels, expected 7".to_string())
+        );
+        s.nchannels = 9;
+        assert_eq!(
+            channels(&s, 1),
+            Err("sample has an invalid channel count 9".to_string())
+        );
+    }
+
+    #[test]
+    fn a_run_with_a_failed_read_exits_with_failure() {
+        assert_eq!(exit_status(3, 0), ExitCode::SUCCESS);
+        assert_eq!(exit_status(3, 1), ExitCode::FAILURE);
+    }
 
     #[test]
     fn options_parse_with_defaults() {
