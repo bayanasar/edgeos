@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Reads a DHT22, an HC-SR04 and a DS18B20 in rounds, and reports a KY-040
-//! encoder's detents and presses between them, on the console. The wiring is
-//! `wokwi/diagram.json`'s.
+//! Reads a DHT22, an HC-SR04, a DS18B20 and an MPU-6050 in rounds, and
+//! reports a KY-040 encoder's detents and presses between them, on the
+//! console. The wiring is `wokwi/diagram.json`'s.
 //!
 //! One line per reading, each value followed by its unit, so a scenario can
 //! wait for an exact value and a longer one cannot match it:
@@ -10,6 +10,8 @@
 //! dht22 humidity=57.5 %RH temperature=31.5 degC
 //! hcsr04 distance=1.454 m
 //! ds18b20 temperature=21.5000 degC
+//! mpu6050 raw accel=8192,-4096,16384 gyro=1310,-3930,0 temperature=-4260
+//! mpu6050 accel=4.903325,-2.451663,9.806650 m/s2 gyro=0.174533,-0.523599,0.000000 rad/s temperature=24.003 degC
 //! encoder detent=+1
 //! round=1 end
 //! ```
@@ -29,6 +31,7 @@ use sensor_dht::{Dht, Model};
 use sensor_ds18b20::Ds18b20;
 use sensor_encoder::{Encoder, Pins, Steps};
 use sensor_hcsr04::HcSr04;
+use sensor_mpu6050::{ADDR_AD0_LOW, Config, Mpu6050};
 use sensor_rp2040::{Board, Console, Decimal};
 
 const DHT: u32 = 15;
@@ -47,6 +50,33 @@ fn channels(console: &mut Console, device: &str, names: &[(&str, &str)], s: &Sam
         let _ = write!(console, " {name}={} {unit}", Decimal(ch.value, ch.exp));
     }
     let _ = writeln!(console);
+}
+
+/// The MPU-6050's register words, then its values: three axes of
+/// acceleration, three of angular rate, and the temperature.
+fn imu_lines(console: &mut Console, s: &Sample) {
+    let ch = s.channels().unwrap_or(&[]);
+    if ch.len() != 7 {
+        let _ = writeln!(console, "error mpu6050 channels={}", ch.len());
+        return;
+    }
+    let _ = writeln!(
+        console,
+        "mpu6050 raw accel={},{},{} gyro={},{},{} temperature={}",
+        ch[0].raw, ch[1].raw, ch[2].raw, ch[3].raw, ch[4].raw, ch[5].raw, ch[6].raw
+    );
+    let d = |i: usize| Decimal(ch[i].value, ch[i].exp);
+    let _ = writeln!(
+        console,
+        "mpu6050 accel={},{},{} m/s2 gyro={},{},{} rad/s temperature={} degC",
+        d(0),
+        d(1),
+        d(2),
+        d(3),
+        d(4),
+        d(5),
+        d(6)
+    );
 }
 
 #[entry]
@@ -74,6 +104,8 @@ fn main() -> ! {
         1,
     );
     let mut thermometer = Ds18b20::new(board.one_wire(DQ).expect("line free"), 0, 1);
+    let i2c = board.i2c.take().expect("I2C0 free");
+    let mut imu = Mpu6050::new(i2c, ADDR_AD0_LOW, Config::default(), 0, 1);
     let console = &mut board.console;
     let _ = writeln!(console, "sensor-rp2040 kit: start");
     if let Err(e) = dht.init() {
@@ -84,6 +116,9 @@ fn main() -> ! {
     }
     if let Err(e) = encoder.init() {
         let _ = writeln!(console, "error encoder init {e:?}");
+    }
+    if let Err(e) = imu.init(&clock) {
+        let _ = writeln!(console, "error mpu6050 init {e:?}");
     }
 
     let mut round = 0u32;
@@ -110,6 +145,12 @@ fn main() -> ! {
             Ok(s) => channels(console, "ds18b20", &[("temperature", "degC")], &s),
             Err(e) => {
                 let _ = writeln!(console, "error ds18b20 {e:?}");
+            }
+        }
+        match imu.read(&clock) {
+            Ok(s) => imu_lines(console, &s),
+            Err(e) => {
+                let _ = writeln!(console, "error mpu6050 {e:?}");
             }
         }
         let until = clock.now().checked_add(LISTEN).expect("clock range");

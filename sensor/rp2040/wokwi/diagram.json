@@ -12,7 +12,11 @@
       "attrs": { "temperature": "21.5" } },
     { "type": "wokwi-resistor", "id": "r1", "top": 40, "left": 320,
       "attrs": { "value": "4700" } },
-    { "type": "wokwi-ky-040", "id": "encoder1", "top": 160, "left": 260, "attrs": {} }
+    { "type": "wokwi-ky-040", "id": "encoder1", "top": 160, "left": 260, "attrs": {} },
+    { "type": "wokwi-mpu6050", "id": "imu1", "top": 160, "left": -200,
+      "attrs": { "accelX": "0.5", "accelY": "-0.25", "accelZ": "1",
+                 "rotationX": "10", "rotationY": "-30", "rotationZ": "0",
+                 "temperature": "24" } }
   ],
   "connections": [
     [ "$serialMonitor:RX", "pico:GP0", "", [] ],
@@ -37,7 +41,12 @@
     [ "encoder1:GND", "pico:GND.5", "black", [] ],
     [ "encoder1:CLK", "pico:GP20", "violet", [] ],
     [ "encoder1:DT", "pico:GP21", "gray", [] ],
-    [ "encoder1:SW", "pico:GP22", "white", [] ]
+    [ "encoder1:SW", "pico:GP22", "white", [] ],
+
+    [ "imu1:VCC", "pico:3V3", "red", [] ],
+    [ "imu1:GND", "pico:GND.2", "black", [] ],
+    [ "imu1:SDA", "pico:GP4", "green", [] ],
+    [ "imu1:SCL", "pico:GP5", "yellow", [] ]
   ],
   "dependencies": {}
 }

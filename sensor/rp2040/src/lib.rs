@@ -9,13 +9,15 @@
 //!   queue of their edges, so several drivers share the controller without
 //!   reading each other's events.
 //! - [`PicoOneWire`]: 1-Wire bit-banged on one line, standard speed.
+//! - [`PicoI2c`]: the I2C0 controller on GP4 (SDA) and GP5 (SCL), 400 kHz.
 //! - [`Console`]: UART0 on GP0 (TX) and GP1 (RX), 115200 8N1.
 //!
 //! The lines the handles use are driven through the SIO and IO_BANK0
 //! registers directly, not through the HAL's pin types: a driver reconfigures
 //! its line between input and output at run time, which the HAL's typed pins
 //! express only by consuming and rebuilding them. The HAL owns UART0's pins,
-//! the clocks and the timer; no handle may claim GP0 or GP1.
+//! the clocks and the timer; no handle may claim GP0 or GP1. The HAL also owns
+//! I2C0 and its pins, GP4 and GP5, which no handle may claim either.
 
 #![no_std]
 
@@ -28,7 +30,7 @@ use rp2040_hal as hal;
 use rp2040_hal::pac;
 use rp2040_hal::pac::interrupt;
 use sensor_core::bus::{
-    Bias, BusError, Clock, Direction, GpioEvent, Instant, LineConfig, OneWire, TsSource,
+    Bias, BusError, Clock, Direction, GpioEvent, I2c, Instant, LineConfig, OneWire, TsSource,
 };
 
 pub use sensor_core::bus::Gpio;
@@ -38,6 +40,10 @@ const XTAL_HZ: u32 = 12_000_000;
 const LINES: u32 = 30;
 /// Lines the console uses: GP0 and GP1.
 const CONSOLE_LINES: u32 = 0b11;
+/// Lines I2C0 uses: GP4 (SDA) and GP5 (SCL).
+const I2C_LINES: u32 = 0b11 << 4;
+/// I2C fast mode, the MPU-6050's and BMP280's maximum.
+const I2C_HZ: u32 = 400_000;
 /// GPIO handles that can exist at once.
 const SLOTS: usize = 4;
 /// Edges queued per handle. A DHT frame is 42 falling edges, or 84 with
@@ -167,7 +173,7 @@ struct State {
 
 static STATE: Mutex<RefCell<State>> = Mutex::new(RefCell::new(State {
     queues: [Queue::EMPTY; SLOTS],
-    claimed: CONSOLE_LINES,
+    claimed: CONSOLE_LINES | I2C_LINES,
 }));
 
 /// Queues the latched edges of one bank's lines, under each handle's
@@ -550,6 +556,214 @@ type ConsolePins = (
     hal::gpio::Pin<hal::gpio::bank0::Gpio1, hal::gpio::FunctionUart, hal::gpio::PullNone>,
 );
 
+type I2cPins = (
+    hal::gpio::Pin<hal::gpio::bank0::Gpio4, hal::gpio::FunctionI2C, hal::gpio::PullUp>,
+    hal::gpio::Pin<hal::gpio::bank0::Gpio5, hal::gpio::FunctionI2C, hal::gpio::PullUp>,
+);
+
+/// I2C0 as a controller at 400 kHz on GP4 (SDA) and GP5 (SCL), with the
+/// pads' pull-ups on; real wiring still wants its own pull-up resistors,
+/// which breakout boards usually carry.
+///
+/// The HAL sets the controller up (pins, speed, mode); transfers drive its
+/// registers directly, one command at a time as the Pico SDK's blocking
+/// functions do: each byte is queued only after the previous one has gone
+/// out or come in. The HAL's own transfers queue several at once, which
+/// Wokwi's MPU-6050 answered with 0xFF for every register. Waiting byte by
+/// byte also lets every wait end at the deadline: the controller is then
+/// told to abort, and [`BusError::Timeout`] returned.
+pub struct PicoI2c {
+    _i2c: hal::I2C<pac::I2C0, I2cPins>,
+}
+
+fn i2c0() -> &'static pac::i2c0::RegisterBlock {
+    // SAFETY: `PicoI2c` owns the HAL's I2C0 handle, so nothing else drives
+    // these registers, and the handle cannot be shared between threads.
+    unsafe { &*pac::I2C0::ptr() }
+}
+
+/// IC_DATA_CMD: a read command, a STOP after the byte, a RESTART before it.
+const CMD_READ: u32 = 1 << 8;
+const CMD_STOP: u32 = 1 << 9;
+const CMD_RESTART: u32 = 1 << 10;
+/// IC_RAW_INTR_STAT bits.
+const RAW_TX_EMPTY: u32 = 1 << 4;
+const RAW_TX_ABRT: u32 = 1 << 6;
+const RAW_STOP_DET: u32 = 1 << 9;
+/// IC_TX_ABRT_SOURCE bits for a byte that was not acknowledged: the 7-bit
+/// address (bit 0), either half of a 10-bit address (1, 2), a data byte (3)
+/// or a general call (4).
+const ABRT_NOACK: u32 = 0b1_1111;
+/// How long an abort may take to finish once requested: a byte and a STOP
+/// at 400 kHz take about 25 us.
+const ABORT_LIMIT_US: u64 = 1_000;
+
+enum Wait {
+    Done,
+    Aborted(u32),
+    Late,
+}
+
+impl PicoI2c {
+    /// The abort's source if the controller has aborted, clearing it. The
+    /// source is read after the flag, so it is never read before the abort
+    /// that sets both.
+    fn take_abort() -> Option<u32> {
+        if i2c0().ic_raw_intr_stat().read().bits() & RAW_TX_ABRT == 0 {
+            return None;
+        }
+        let source = i2c0().ic_tx_abrt_source().read().bits();
+        i2c0().ic_clr_tx_abrt().read();
+        Some(source)
+    }
+
+    /// Waits until `done` holds or the controller aborts, until `deadline`.
+    fn wait(deadline: Instant, done: impl Fn() -> bool) -> Wait {
+        loop {
+            if let Some(source) = Self::take_abort() {
+                return Wait::Aborted(source);
+            }
+            if done() {
+                return Wait::Done;
+            }
+            if instant_now() >= deadline {
+                return Wait::Late;
+            }
+        }
+    }
+
+    /// Waits for the STOP that ends a transfer, normal or aborted, for at
+    /// most `limit`.
+    fn wait_stop(limit: Instant) -> bool {
+        while i2c0().ic_raw_intr_stat().read().bits() & RAW_STOP_DET == 0 {
+            if instant_now() >= limit {
+                return false;
+            }
+        }
+        i2c0().ic_clr_stop_det().read();
+        true
+    }
+
+    fn abort_limit() -> Instant {
+        Instant::from_nanos((now_us() + ABORT_LIMIT_US) as i64 * 1_000)
+    }
+
+    /// Ends a transfer the controller aborted: the hardware sends the STOP
+    /// itself.
+    fn aborted(source: u32) -> BusError {
+        Self::wait_stop(Self::abort_limit());
+        Self::abort_error(source)
+    }
+
+    fn abort_error(source: u32) -> BusError {
+        if source & ABRT_NOACK != 0 {
+            BusError::Nak
+        } else {
+            BusError::Io
+        }
+    }
+
+    /// Ends a transfer that ran past its deadline.
+    fn late() -> BusError {
+        let r = i2c0();
+        r.ic_enable().modify(|_, w| w.abort().set_bit());
+        let limit = Self::abort_limit();
+        while r.ic_enable().read().abort().bit_is_set() && instant_now() < limit {}
+        r.ic_clr_tx_abrt().read();
+        Self::wait_stop(limit);
+        BusError::Timeout
+    }
+
+    /// Queues one command once the transmit FIFO is empty.
+    fn push(cmd: u32) {
+        i2c0().ic_data_cmd().write(|w| unsafe { w.bits(cmd) });
+    }
+}
+
+impl I2c for PicoI2c {
+    fn transfer(
+        &mut self,
+        addr: u8,
+        write: &[u8],
+        read: &mut [u8],
+        deadline: Instant,
+    ) -> Result<(), BusError> {
+        if addr > 0x7f || (write.is_empty() && read.is_empty()) {
+            return Err(BusError::Invalid);
+        }
+        if instant_now() >= deadline {
+            return Err(BusError::Timeout);
+        }
+        let r = i2c0();
+        // The target address can change only while the controller is off,
+        // and it turns off only once any transfer still on the bus (one a
+        // timeout left behind) has ended.
+        r.ic_enable().write(|w| w.enable().clear_bit());
+        while r.ic_enable_status().read().ic_en().bit_is_set() {
+            if instant_now() >= deadline {
+                r.ic_enable().write(|w| w.enable().set_bit());
+                return Err(BusError::Timeout);
+            }
+        }
+        r.ic_tar()
+            .write(|w| unsafe { w.ic_tar().bits(u16::from(addr)) });
+        r.ic_enable().write(|w| w.enable().set_bit());
+        r.ic_clr_tx_abrt().read();
+        r.ic_clr_stop_det().read();
+
+        for (i, &b) in write.iter().enumerate() {
+            let stop = if i + 1 == write.len() && read.is_empty() {
+                CMD_STOP
+            } else {
+                0
+            };
+            Self::push(u32::from(b) | stop);
+            let sent = || r.ic_raw_intr_stat().read().bits() & RAW_TX_EMPTY != 0;
+            match Self::wait(deadline, sent) {
+                Wait::Done => {}
+                Wait::Aborted(source) => return Err(Self::aborted(source)),
+                Wait::Late => return Err(Self::late()),
+            }
+        }
+        let n = read.len();
+        for (i, slot) in read.iter_mut().enumerate() {
+            let restart = if i == 0 && !write.is_empty() {
+                CMD_RESTART
+            } else {
+                0
+            };
+            let stop = if i + 1 == n { CMD_STOP } else { 0 };
+            Self::push(CMD_READ | restart | stop);
+            let came = || r.ic_rxflr().read().bits() != 0;
+            match Self::wait(deadline, came) {
+                Wait::Done => {}
+                Wait::Aborted(source) => return Err(Self::aborted(source)),
+                Wait::Late => return Err(Self::late()),
+            }
+            *slot = r.ic_data_cmd().read().bits() as u8;
+        }
+        // The last byte carried the STOP; a write's TX_EMPTY comes before it
+        // is on the wire, and an address NAK can still abort it. An abort
+        // also ends in a STOP, so the abort flag is read again after the
+        // STOP is seen.
+        loop {
+            if r.ic_raw_intr_stat().read().bits() & RAW_STOP_DET != 0 {
+                r.ic_clr_stop_det().read();
+                return match Self::take_abort() {
+                    Some(source) => Err(Self::abort_error(source)),
+                    None => Ok(()),
+                };
+            }
+            if let Some(source) = Self::take_abort() {
+                return Err(Self::aborted(source));
+            }
+            if instant_now() >= deadline {
+                return Err(Self::late());
+            }
+        }
+    }
+}
+
 /// UART0 at 115200 8N1 on GP0 and GP1.
 pub struct Console {
     uart: hal::uart::UartPeripheral<hal::uart::Enabled, pac::UART0, ConsolePins>,
@@ -567,6 +781,8 @@ impl fmt::Write for Console {
 pub struct Board {
     pub clock: PicoClock,
     pub console: Console,
+    /// I2C0; take it once.
+    pub i2c: Option<PicoI2c>,
     _timer: hal::Timer,
 }
 
@@ -590,6 +806,15 @@ impl Board {
         let pins = hal::gpio::Pins::new(p.IO_BANK0, p.PADS_BANK0, sio.gpio_bank0, &mut p.RESETS);
         let console_pins: ConsolePins = (pins.gpio0.reconfigure(), pins.gpio1.reconfigure());
         use hal::Clock as _;
+        let i2c_pins: I2cPins = (pins.gpio4.reconfigure(), pins.gpio5.reconfigure());
+        let i2c = hal::I2C::i2c0(
+            p.I2C0,
+            i2c_pins.0,
+            i2c_pins.1,
+            I2C_HZ.Hz(),
+            &mut p.RESETS,
+            clocks.system_clock.freq(),
+        );
         let uart = hal::uart::UartPeripheral::new(p.UART0, console_pins, &mut p.RESETS)
             .enable(
                 hal::uart::UartConfig::new(
@@ -606,6 +831,7 @@ impl Board {
         Board {
             clock: PicoClock { _private: () },
             console: Console { uart },
+            i2c: Some(PicoI2c { _i2c: i2c }),
             _timer: timer,
         }
     }

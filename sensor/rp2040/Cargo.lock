@@ -860,6 +860,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensor-mpu6050"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+]
+
+[[package]]
 name = "sensor-rp2040"
 version = "0.1.0"
 dependencies = [
@@ -874,6 +881,7 @@ dependencies = [
  "sensor-ds18b20",
  "sensor-encoder",
  "sensor-hcsr04",
+ "sensor-mpu6050",
 ]
 
 [[package]]

@@ -4,14 +4,16 @@ The `sensor-core` bus primitives on an RP2040, so the portable drivers run
 unchanged on a Raspberry Pi Pico: here, to run them against
 [Wokwi](https://wokwi.com)'s device models.
 
-Status: the scenario passes in Wokwi (wokwi-cli 0.29.1, 2026-12-13): the
-DHT22, HC-SR04 and DS18B20 drivers read Wokwi's models exactly, above and
-below zero. The encoder is not tested (no automation control). Nothing here
-has run on a real Pico.
+Status: the scenario passes in Wokwi (wokwi-cli 0.29.1): the DHT22,
+HC-SR04 and DS18B20 drivers read Wokwi's models exactly, above and below
+zero (2026-12-13), and the MPU-6050 driver reads its model's acceleration,
+angular rate and temperature exactly, at rest and at the end of the range
+(2026-12-14). The encoder is not tested (no automation control). Nothing
+here has run on a real Pico.
 
 ## Why Wokwi
 
-The DHT, HC-SR04, DS18B20 and encoder drivers are otherwise tested only
+The DHT, HC-SR04, DS18B20, encoder and MPU-6050 drivers are otherwise tested only
 against `sensor-fake`, whose device models were written from the same
 reading of the data sheets as the drivers. Wokwi's models were written by
 someone else. Neither QEMU nor Renode has models of these parts: Renode's
@@ -53,6 +55,13 @@ a Linux board.
   shorten it. The deadline is checked with interrupts off just before the
   line is driven, so no slot starts more than a tick and a few
   instructions after it.
+- `PicoI2c`: I2C0 on GP4 (SDA) and GP5 (SCL) at 400 kHz, the pads'
+  pull-ups on. The HAL sets the controller up; transfers drive its
+  registers one command at a time, as the Pico SDK's blocking functions
+  do, and every wait ends at the deadline with an abort and `Timeout`.
+  The HAL's own transfers queue several commands at once, and through
+  them Wokwi's MPU-6050 acknowledged its address but read 0xFF from every
+  register.
 - `Console`: UART0 on GP0 and GP1, 115200 8N1.
 
 ## Build and run
@@ -69,7 +78,8 @@ which take the firmware for the run. The token comes from a Wokwi account's
 CI dashboard; the free plan has 50 simulation minutes in any 30 days, and a
 session at most 5.
 
-`src/bin/kit.rs` reads the DHT22, the HC-SR04 and the DS18B20 in rounds, and
+`src/bin/kit.rs` reads the DHT22, the HC-SR04, the DS18B20 and the
+MPU-6050 in rounds, and
 prints the encoder's detents and presses between them. The firmware knows
 no expected value: `wokwi/diagram.json` sets the parts' starting values and
 `wokwi/kit.test.yaml` changes them and waits for the exact readings.
@@ -80,9 +90,13 @@ no expected value: `wokwi/diagram.json` sets the parts' starting values and
 | HC-SR04 (`sonar1`) | TRIG GP16, ECHO GP17 | 144 cm | no automation control |
 | DS18B20 (`temp1`), 4.7 kOhm pull-up | GP18 | 21.5 degC | -10.125 degC |
 | KY-040 (`encoder1`) | CLK GP20, DT GP21, SW GP22 | | no automation control |
+| MPU-6050 (`imu1`) | SDA GP4, SCL GP5 | 0.5, -0.25, 1 g; 10, -30, 0 deg/s; 24 degC | -2 g on X, 250 deg/s about Z, -10 degC |
 
 The values are binary fractions, so Wokwi's floating-point models cannot
-round them to a neighbouring tenth or sixteenth.
+round them to a neighbouring tenth or sixteenth; the MPU-6050's are whole
+numbers of its least significant bit at +-2 g and +-250 deg/s (8192,
+-4096, 16384; 1310, -3930, 0), and -2 g and 250 deg/s are its ends,
+-32768 and 32750.
 
 **HC-SR04.** Wokwi's documentation converts the echo at 58 us per cm, which
 is sound at 344.8 m/s, but its model behaves as 340 m/s. The first run
@@ -94,6 +108,19 @@ echo of 8.471 ms, which is 1454.5 mm, printed `1.454 m` (the driver
 truncates to whole millimetres). 144 cm was chosen because that
 reading sits half a millimetre from a rounding edge, 2.8 us of echo either
 way.
+
+**MPU-6050.** Two differences from the data sheets, both found by
+prediction first (2026-12-14):
+
+- After a reset, PWR_MGMT_1 reads 0x00, where the register map gives 0x40
+  (SLEEP set). The driver takes a reset as done when DEVICE_RESET has
+  cleared, which is how the register map says completion shows.
+- The temperature is encoded with the register map's formula, raw / 340
+  + 36.53 degC, rounded to the nearest LSB: 24 degC is -4260 and -10 degC
+  -15820. The driver uses the product specification's -521 LSB at 35 degC
+  and 340 LSB per degC, which puts 0 LSB at 36.532 degC, so it reads them
+  as 24.003 and -9.997 degC. The two InvenSense documents differ by those
+  2.4 mdegC; the scenario asserts what the driver reads.
 
 **Encoder.** Wokwi exposes no automation control for the KY-040, so the
 scenario cannot turn it; turn it by hand in the simulator (click the
@@ -116,7 +143,11 @@ one.
   reads, but the encoder can turn at any time.
 - The transport has no tests of its own: the scenario checks the drivers'
   readings through it, and a fault that leaves those readings right, such
-  as a wrong timestamp source, passes.
+  as a wrong timestamp source, passes. `PicoI2c`'s abort and timeout paths
+  have not run: no step makes a device refuse or stall. Through the HAL's
+  transfers, a write to an address with no device on it returned success
+  where the controller should have aborted; through `PicoI2c` this has not
+  been tried.
 - wokwi-cli 0.29.1's `--serial-log-file` drops the newline after each line
   a `wait-serial` step matched; its standard output keeps them. The firmware
   sends every newline.
