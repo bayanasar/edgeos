@@ -24,6 +24,7 @@ Microkit domains on an RSB-3720, so far with no sensor connected
 | `wire` (`sensor-wire`) | Samples and I2C requests as 64-bit message words, for IPC in registers |
 | `fake` (`sensor-fake`) | Fake clock, I2C bus with pluggable device models, 1-Wire bus, GPIO lines with scheduled edges |
 | `sel4/` | Microkit protection domains for the RSB-3720, in a workspace of its own on a pinned nightly |
+| `rp2040/` (`sensor-rp2040`) | The bus primitives on an RP2040, and a firmware that runs the GPIO and 1-Wire drivers against Wokwi's device models, in a workspace of its own |
 | `linux` (`sensor-linux`) | Linux transport (`/dev/i2c-N`, w1 netlink, GPIO character device, `CLOCK_MONOTONIC`) and the `bmp280-read`, `pcf8591-read`, `ds18b20-read`, `hcsr04-read`, `encoder-read`, `dht-read` tools |
 
 ## `sensor-core`

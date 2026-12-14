@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "author": "soc-eco",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "wokwi-pi-pico", "id": "pico", "top": 0, "left": 0, "attrs": {} },
+    { "type": "wokwi-dht22", "id": "dht1", "top": -120, "left": 200,
+      "attrs": { "temperature": "31.5", "humidity": "57.5" } },
+    { "type": "wokwi-hc-sr04", "id": "sonar1", "top": -120, "left": 320,
+      "attrs": { "distance": "144" } },
+    { "type": "wokwi-ds18b20", "id": "temp1", "top": 60, "left": 260,
+      "attrs": { "temperature": "21.5" } },
+    { "type": "wokwi-resistor", "id": "r1", "top": 40, "left": 320,
+      "attrs": { "value": "4700" } },
+    { "type": "wokwi-ky-040", "id": "encoder1", "top": 160, "left": 260, "attrs": {} }
+  ],
+  "connections": [
+    [ "$serialMonitor:RX", "pico:GP0", "", [] ],
+    [ "$serialMonitor:TX", "pico:GP1", "", [] ],
+
+    [ "dht1:VCC", "pico:3V3", "red", [] ],
+    [ "dht1:GND", "pico:GND.8", "black", [] ],
+    [ "dht1:SDA", "pico:GP15", "green", [] ],
+
+    [ "sonar1:VCC", "pico:VBUS", "red", [] ],
+    [ "sonar1:GND", "pico:GND.7", "black", [] ],
+    [ "sonar1:TRIG", "pico:GP16", "orange", [] ],
+    [ "sonar1:ECHO", "pico:GP17", "yellow", [] ],
+
+    [ "temp1:VCC", "pico:3V3", "red", [] ],
+    [ "temp1:GND", "pico:GND.6", "black", [] ],
+    [ "temp1:DQ", "pico:GP18", "blue", [] ],
+    [ "r1:1", "pico:GP18", "blue", [] ],
+    [ "r1:2", "pico:3V3", "red", [] ],
+
+    [ "encoder1:VCC", "pico:3V3", "red", [] ],
+    [ "encoder1:GND", "pico:GND.5", "black", [] ],
+    [ "encoder1:CLK", "pico:GP20", "violet", [] ],
+    [ "encoder1:DT", "pico:GP21", "gray", [] ],
+    [ "encoder1:SW", "pico:GP22", "white", [] ]
+  ],
+  "dependencies": {}
+}

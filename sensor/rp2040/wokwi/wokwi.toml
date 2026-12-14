@@ -1,0 +1,4 @@
+[wokwi]
+version = 1
+firmware = '../target/thumbv6m-none-eabi/release/kit'
+elf = '../target/thumbv6m-none-eabi/release/kit'

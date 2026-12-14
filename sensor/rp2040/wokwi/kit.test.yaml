@@ -1,0 +1,29 @@
+# Every expected value is here or in diagram.json, next to the setting it
+# follows from; the firmware knows none of them. See ../README.md for why
+# 144 cm reads as 1.454 m.
+name: 'sensor kit drivers against Wokwi device models'
+version: 1
+author: 'soc-eco'
+
+steps:
+  - wait-serial: 'sensor-rp2040 kit: start'
+  # The values diagram.json starts the parts with.
+  - wait-serial: 'dht22 humidity=57.5 %RH temperature=31.5 degC'
+  - wait-serial: 'hcsr04 distance=1.454 m'
+  - wait-serial: 'ds18b20 temperature=21.5000 degC'
+  - wait-serial: 'round=1 end'
+  # Below zero, where both sensors switch to a sign encoding.
+  - set-control:
+      part-id: dht1
+      name: temperature
+      value: -7.5
+  - set-control:
+      part-id: dht1
+      name: humidity
+      value: 39
+  - set-control:
+      part-id: temp1
+      name: temperature
+      value: -10.125
+  - wait-serial: 'dht22 humidity=39.0 %RH temperature=-7.5 degC'
+  - wait-serial: 'ds18b20 temperature=-10.1250 degC'
