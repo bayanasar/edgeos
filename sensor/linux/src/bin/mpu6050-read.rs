@@ -14,8 +14,8 @@ use sensor_mpu6050::{ADDR_AD0_LOW, Config, Mpu6050};
 
 const USAGE: &str = "usage: mpu6050-read [--bus N] [--addr 0x68] [--count N] [--interval-ms N]";
 
-/// The module's lesson number in the kit's manual; 0 until the module on
-/// the bench is identified.
+/// The other tools number a module by its lesson in the kit's manual; the
+/// kit on the bench has no MPU-6050, so this one has none.
 const SENSOR_ID: u32 = 0;
 
 fn main() -> ExitCode {
