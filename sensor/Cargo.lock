@@ -86,6 +86,7 @@ dependencies = [
  "sensor-ds18b20",
  "sensor-encoder",
  "sensor-hcsr04",
+ "sensor-mpu6050",
  "sensor-pcf8591",
 ]
 

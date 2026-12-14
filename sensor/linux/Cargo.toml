@@ -16,3 +16,4 @@ sensor-ds18b20 = { path = "../drivers/ds18b20" }
 sensor-hcsr04 = { path = "../drivers/hcsr04" }
 sensor-encoder = { path = "../drivers/encoder" }
 sensor-dht = { path = "../drivers/dht" }
+sensor-mpu6050 = { path = "../drivers/mpu6050" }
