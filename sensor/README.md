@@ -4,8 +4,10 @@ Portable sensor drivers in Rust, written once and run on Linux, as isolated
 seL4 components, and against a fake bus in tests.
 
 Status: four drivers (BMP280, PCF8591, DS18B20, HC-SR04) verified on a
-Raspberry Pi 5 over Linux, the HC-SR04 through the Linux GPIO transport; the
-rotary encoder and DHT drivers are tested against the fake bus only. On
+Raspberry Pi 5 over Linux, the HC-SR04 through the Linux GPIO transport. The
+DHT and MPU-6050 drivers read Wokwi's device models exactly through an
+RP2040 transport (`rp2040/README.md`) but have run on no real sensor; the
+rotary encoder is tested against the fake bus only. On
 seL4, the BMP280 driver and an i.MX I2C controller driver run in isolated
 Microkit domains on an RSB-3720, so far with no sensor connected
 (`sel4/README.md`).
@@ -19,12 +21,13 @@ Microkit domains on an RSB-3720, so far with no sensor connected
 | `drivers/hcsr04` (`sensor-hcsr04`) | HC-SR04 ultrasonic ranging module, two GPIO lines |
 | `drivers/encoder` (`sensor-encoder`) | Incremental rotary encoder with push switch (KY-040 class), three GPIO lines |
 | `drivers/dht` (`sensor-dht`) | DHT11 and DHT22 (AM2302) humidity and temperature, one GPIO line |
+| `drivers/mpu6050` (`sensor-mpu6050`) | InvenSense MPU-6050 accelerometer, gyroscope and temperature, I2C |
 | `imx-i2c` (`sensor-imx-i2c`) | The i.MX 8M I2C controller as an I2C master, polled or interrupt-driven, over a register-access trait |
 | `imx-gpt` (`sensor-imx-gpt`) | The i.MX 8M general-purpose timer as one-shot timeout sources, one per output compare, its rate measured against a clock |
 | `wire` (`sensor-wire`) | Samples and I2C requests as 64-bit message words, for IPC in registers |
 | `fake` (`sensor-fake`) | Fake clock, I2C bus with pluggable device models, 1-Wire bus, GPIO lines with scheduled edges |
 | `sel4/` | Microkit protection domains for the RSB-3720, in a workspace of its own on a pinned nightly |
-| `rp2040/` (`sensor-rp2040`) | The bus primitives on an RP2040, and a firmware that runs the GPIO and 1-Wire drivers against Wokwi's device models, in a workspace of its own |
+| `rp2040/` (`sensor-rp2040`) | The bus primitives on an RP2040, and a firmware that runs the GPIO, 1-Wire and MPU-6050 drivers against Wokwi's device models, in a workspace of its own |
 | `linux` (`sensor-linux`) | Linux transport (`/dev/i2c-N`, w1 netlink, GPIO character device, `CLOCK_MONOTONIC`) and the `bmp280-read`, `pcf8591-read`, `ds18b20-read`, `hcsr04-read`, `encoder-read`, `dht-read` tools |
 
 ## `sensor-core`

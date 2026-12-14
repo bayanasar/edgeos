@@ -90,6 +90,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensor-mpu6050"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+ "sensor-fake",
+]
+
+[[package]]
 name = "sensor-pcf8591"
 version = "0.1.0"
 dependencies = [
