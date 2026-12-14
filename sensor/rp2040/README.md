@@ -77,7 +77,7 @@ no expected value: `wokwi/diagram.json` sets the parts' starting values and
 | Part | Pico pins | Starting value | Then |
 |---|---|---|---|
 | DHT22 (`dht1`) | GP15 | 31.5 degC, 57.5 %RH | -7.5 degC, 39 %RH |
-| HC-SR04 (`sonar1`) | TRIG GP16, ECHO GP17 | 61 cm | no automation control |
+| HC-SR04 (`sonar1`) | TRIG GP16, ECHO GP17 | 144 cm | no automation control |
 | DS18B20 (`temp1`), 4.7 kOhm pull-up | GP18 | 21.5 degC | -10.125 degC |
 | KY-040 (`encoder1`) | CLK GP20, DT GP21, SW GP22 | | no automation control |
 

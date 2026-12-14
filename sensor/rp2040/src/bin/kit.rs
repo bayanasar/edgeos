@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! dht22 humidity=57.5 %RH temperature=31.5 degC
-//! hcsr04 distance=0.607 m
+//! hcsr04 distance=1.454 m
 //! ds18b20 temperature=21.5000 degC
 //! encoder detent=+1
 //! round=1 end
