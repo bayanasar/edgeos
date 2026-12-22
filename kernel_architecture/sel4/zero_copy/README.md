@@ -29,6 +29,10 @@ to the same address (`readelf -h build-zero-copy-rsb3720/elfloader/elfloader`).
 The board runs 30 checks: step 3 replaces its four count checks with three
 timing checks, and step 4 is not built.
 
+`bash zero_copy.sh test /tmp/sel4-work rsb3720` runs that very file on QEMU's
+model of the i.MX 8M Plus EVK. The refusals mean the same there; the times
+mean nothing, and on a busy host the two timing checks on their order can fail.
+
 The test saves the serial log to `logs/build-zero-copy-test.log` and passes
 only on the success marker, a non-empty summary with every check passed, and no
 `FAIL:` line. Overrides as for `iommu_gate.sh`. QEMU: `virt`, `rv64`, 1 hart,
