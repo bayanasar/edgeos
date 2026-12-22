@@ -11,6 +11,12 @@
 //! else, so the controller's interrupt, the timer's signal and any client's
 //! call each wake it, and calls are answered during a transfer as they are
 //! between transfers.
+//!
+//! Every wait ends, whatever the controller does: at a deadline if it is
+//! silent, and if its interrupt line stays up, because the interrupt is
+//! acknowledged only when a transfer has to wait for it. In between it stays
+//! masked. The kernel hands over a pending signal before a queued call, so an
+//! interrupt that came back at once would keep every client's call out.
 
 #![no_std]
 #![no_main]
@@ -58,6 +64,10 @@ const TRANSFER_CAP: Duration = Duration::from_millis(10);
 struct Desk {
     queue: RefCell<Queue<{ CLIENTS.len() }>>,
     counts: Cell<I2cCounts>,
+    /// The controller's interrupt was delivered and is masked until it is
+    /// acknowledged, which only a transfer's next wait does. By then the driver
+    /// has cleared the flag that raised it.
+    masked: Cell<bool>,
 }
 
 impl Desk {
@@ -98,9 +108,6 @@ impl Desk {
 struct IrqWait<'a> {
     timer: TimerClient,
     deadline: Deadline,
-    /// The interrupt was delivered and is masked until acknowledged, which
-    /// waits until the driver has cleared the flag that raised it.
-    ack_pending: bool,
     desk: &'a Desk,
 }
 
@@ -127,9 +134,8 @@ impl IrqWait<'_> {
     }
 
     fn ack(&mut self) {
-        if self.ack_pending {
+        if self.desk.masked.replace(false) {
             I2C_IRQ.irq_ack().unwrap();
-            self.ack_pending = false;
         }
     }
 
@@ -185,7 +191,7 @@ impl Wait for IrqWait<'_> {
                     }
                     if channels.contains(I2C_IRQ) {
                         self.desk.count(|c| c.irq += 1);
-                        self.ack_pending = true;
+                        self.desk.masked.set(true);
                         return Ok(());
                     }
                 }
@@ -196,7 +202,6 @@ impl Wait for IrqWait<'_> {
     }
 
     fn finish(&mut self) {
-        self.ack();
         match self.deadline {
             Deadline::Armed(_) => self.timer.cancel(),
             Deadline::Stopped => return,
@@ -237,11 +242,14 @@ fn init() -> Never {
     let desk = Desk {
         queue: RefCell::new(Queue::new(CLIENTS.map(|(_, device)| device))),
         counts: Cell::new(I2cCounts::default()),
+        // As if one had been delivered: an interrupt that came before the
+        // kernel had bound it to this domain stays masked until acknowledged
+        // (seL4 issue 1536).
+        masked: Cell::new(true),
     };
     let wait = IrqWait {
         timer: TimerClient::new(I2C_TO_TIMER),
         deadline: Deadline::Unset,
-        ack_pending: false,
         desk: &desk,
     };
     let i2c = ImxI2c::with_wait(regs, clock, IFDR_24MHZ_100KHZ, wait);
@@ -252,23 +260,17 @@ fn init() -> Never {
 /// only together with its next receive, so it could not answer a submit and
 /// then start the transfer.
 fn serve(desk: &Desk, mut i2c: impl I2c, clock: CounterClock) -> ! {
-    // As Microkit's loop does before its first receive: an interrupt that
-    // came before the kernel had bound it to this domain stays masked until
-    // acknowledged (seL4 issue 1536).
-    I2C_IRQ.irq_ack().unwrap();
     loop {
         run_transfers(desk, &mut i2c, &clock);
         match ipc::recv() {
             Event::Protected(channel, message) => ipc::reply(desk.answer(channel, message)),
             // Between transfers: the interrupt of a byte that completed before
             // the driver needed to wait for it, or the signal of a deadline
-            // that was cancelled after it fired. The driver has cleared the
-            // flag that held the interrupt line up and disabled the block, so
-            // the interrupt can be acknowledged and does not come again; the
-            // deadline needs nothing.
+            // that was cancelled after it fired. The deadline needs nothing,
+            // and the interrupt is left masked.
             Event::Notified(channels) => {
                 if channels.contains(I2C_IRQ) {
-                    I2C_IRQ.irq_ack().unwrap();
+                    desk.masked.set(true);
                 }
             }
             Event::Fault(..) => {}

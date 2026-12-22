@@ -155,7 +155,7 @@ faults)
         # Two little-endian words, for PLAN in common/src/fault.rs.
         plan() { # fault event
             case $1 in
-            stop) n=1 ;; spin) n=2 ;; leave) n=3 ;; sleep) n=4 ;; flood) n=5 ;; stuck) n=6 ;;
+            stop) n=1 ;; spin) n=2 ;; leave) n=3 ;; sleep) n=4 ;; flood) n=5 ;; stuck) n=6 ;; line) n=7 ;;
             *) echo "no fault $1" >&2; exit 1 ;;
             esac
             python3 -c "import struct, sys

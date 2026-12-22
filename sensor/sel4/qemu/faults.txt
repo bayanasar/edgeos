@@ -1,7 +1,7 @@
 # The images of build.sh faults: matrix.system with one domain that goes wrong.
 # The fault is one of common/src/fault.rs, and begins at the event given: a
 # driver's sample, a transfer that a driver submits (leave), a wait for a byte
-# on the bus (i2c_imx), a frame closed (matrix) or fetched (consumer), a call
+# on the bus or a time the driver clears its flag (i2c_imx), a frame closed (matrix) or fetched (consumer), a call
 # (timer). The liar is a program of its own in the driver's place.
 #
 # image            domain   fault  event
@@ -13,6 +13,7 @@ tmu-stops          tmu      stop   10
 tmu-spins          tmu      spin   10
 i2c-stops          i2c-imx  stop   311
 i2c-stuck          i2c-imx  stuck  1000
+i2c-line           i2c-imx  line   400
 timer-stops        timer    stop   1000
 matrix-stops       matrix   stop   10
 consumer-stops     consumer stop   10

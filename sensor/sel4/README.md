@@ -218,6 +218,7 @@ is what would contain it in use. 25 frames then read:
 | `pcf8591-lies` | 9 of 10 samples are wrong in length, identity, form or time | fresh | 1 fresh, then 9 refused, each for its reason | fresh |
 | `i2c-stops` | the domain crashes with a byte on the bus | 7 fresh, 4 stale, 14 missing | the same | fresh |
 | `i2c-stuck` | the bus never turns busy again, as if a chip held it | 9 fresh, 4 stale, 12 missing | 10 fresh, 4 stale, 11 missing | fresh |
+| `i2c-line` | the controller's interrupt line stays up from some byte on | fresh | fresh | fresh |
 | `matrix-stops` | the domain crashes as the 10th frame closes | 9 fresh | 9 fresh | 9 fresh |
 | `consumer-sleeps` | it fetches nothing for 1 s | fresh in all it fetched | fresh | fresh |
 

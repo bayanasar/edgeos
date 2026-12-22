@@ -11,7 +11,10 @@
 //! comes again, because its line is still raised.
 //!
 //! With [`Fault::Stuck`] planned, the bus stops reading busy at some point, as
-//! if a chip held its data line down: every start then waits in vain.
+//! if a chip held its data line down: every start then waits in vain. With
+//! [`Fault::Line`] the controller's interrupt line stays up from some point on:
+//! the completion flag reads as the driver left it, but is not cleared, and
+//! QEMU does not lower the line for anything else.
 
 use core::time::Duration;
 
@@ -31,6 +34,9 @@ const BYTE: Duration = Duration::from_micros(90);
 pub struct HideCompletion<R> {
     regs: R,
     started: bool,
+    /// The driver has cleared the flag and started no byte since, while the
+    /// line is to stay up.
+    cleared: bool,
 }
 
 impl<R> HideCompletion<R> {
@@ -38,6 +44,7 @@ impl<R> HideCompletion<R> {
         HideCompletion {
             regs,
             started: false,
+            cleared: false,
         }
     }
 }
@@ -46,16 +53,25 @@ impl<R: Regs> Regs for HideCompletion<R> {
     fn read(&mut self, offset: usize) -> u8 {
         let value = self.regs.read(offset);
         match offset {
-            I2DR => self.started = true,
+            I2DR => (self.started, self.cleared) = (true, false),
             I2SR if fault::event(&[Fault::Stuck]).is_some() => return value & !I2SR_IBB,
-            I2SR if core::mem::take(&mut self.started) => return value & !I2SR_IIF,
+            I2SR if core::mem::take(&mut self.started) || self.cleared => {
+                return value & !I2SR_IIF;
+            }
             _ => {}
         }
         value
     }
 
     fn write(&mut self, offset: usize, value: u8) {
-        self.started |= offset == I2DR;
+        match offset {
+            I2DR => (self.started, self.cleared) = (true, false),
+            I2SR if value & I2SR_IIF == 0 && fault::event(&[Fault::Line]).is_some() => {
+                self.cleared = true;
+                return;
+            }
+            _ => {}
+        }
         self.regs.write(offset, value);
     }
 }
@@ -71,7 +87,9 @@ impl IrqWait<'_> {
             match ipc::recv() {
                 Event::Protected(channel, message) => self.answer(channel, message),
                 Event::Notified(channels) => {
-                    self.ack_pending |= channels.contains(I2C_IRQ);
+                    if channels.contains(I2C_IRQ) {
+                        self.desk.masked.set(true);
+                    }
                     if channels.contains(I2C_TO_TIMER) {
                         return;
                     }

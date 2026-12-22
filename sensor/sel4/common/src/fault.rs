@@ -19,6 +19,8 @@ pub enum Fault {
     Flood = 5,
     /// The controller's domain: the bus never reads busy again.
     Stuck = 6,
+    /// The controller's domain: its interrupt line never goes down again.
+    Line = 7,
 }
 
 /// Counts one event at which any of `possible` can begin. Returns the planned

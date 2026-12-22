@@ -208,6 +208,9 @@ check_faults() {
         'F\{7\}S\{4\}-\{14\} age .* us' "$fresh, $chip"
     frames i2c-stuck.log i2c-stuck 'F\{9\}S\{4\}-\{12\} age .* us' "$ends" "$fresh, $chip"
 
+    # The controller's interrupt line stays up. The bus does without it.
+    frames i2c-line.log i2c-line "$fresh, $air" "$fresh, $volts" "$fresh, $chip"
+
     # Everything rests on timer: silence, and nothing worse.
     check timer-stops.log 'faulting PD: timer' 'timer-stops: the timer domain has stopped'
     absent timer-stops.log 'FRAMES\|I2C_WAITS\|samples=' 'timer-stops: nothing is printed any more'
