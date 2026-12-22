@@ -13,9 +13,10 @@
 //! not fit the period. A server that runs out pauses for up to the rest of the
 //! period, and every caller with it.
 //!
-//! **The four costs are first values, not measured on the chip.** They are
-//! rounded up from instruction counts in QEMU, for want of better, and so are
-//! the budgets that follow from them.
+//! **The costs are first values, not measured on the chip,** and so are the
+//! budgets that follow from them. Those of a call come from instruction counts
+//! in QEMU, for want of better: the client's least, rounded down, and the
+//! server's most, rounded up.
 
 /// Every domain's period, in microseconds, as is all time here.
 const PERIOD: u32 = 1000;

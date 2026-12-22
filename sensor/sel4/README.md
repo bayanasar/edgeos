@@ -164,8 +164,8 @@ fails if a system file breaks it:
 
 **These are first values.** They follow from what a call costs, taken as at
 least 4 us for the client and at most 7 us for the server. Those two figures
-are rounded up from instruction counts in QEMU and say nothing certain about
-the chip. They are constants in `budget.rs`, to be replaced by measurement.
+are instruction counts in QEMU, 4.1 rounded down and 6.4 rounded up, and say
+nothing certain about the chip. They are constants in `budget.rs`, to be replaced by measurement.
 
 A budget that runs out has a price. Microkit 2.3.0 asks the kernel for no more
 than the two refills every budget has, so a domain that blocks often gets most
