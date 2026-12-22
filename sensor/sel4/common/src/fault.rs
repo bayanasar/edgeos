@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Faults on purpose, for QEMU only (`qemu.sh WORK faults`), never for the
-//! board: a domain does its work for a while and then goes wrong. With the
-//! feature `fault` off, as in every image that ships, [`event`] is nothing.
+//! Faults on purpose, in images that `build.sh faults` makes for QEMU and
+//! `build.sh board-faults` for the board, and that are never to ship: a domain
+//! does its work for a while and then goes wrong. With the feature `fault` off,
+//! as in every image that ships, [`event`] is nothing.
 
 use core::time::Duration;
 
@@ -27,10 +28,17 @@ pub enum Fault {
     /// A driver or the consumer: for a second never blocks, and calls every
     /// server it can as fast as they answer. Then it goes on as before.
     Flood = 5,
-    /// The controller's domain: the bus never reads busy again.
+    /// The controller's domain: the bus never reads busy again. The timer's:
+    /// its interrupt line never goes down again, whatever is written.
     Stuck = 6,
-    /// The controller's domain: its interrupt line never goes down again.
+    /// The controller's domain: its interrupt line never goes down again. The
+    /// timer's: a compare's flag is never cleared again, which holds the line up
+    /// while that compare's interrupt is enabled.
     Line = 7,
+    /// A driver: as [`Fault::Flood`], but it only sets deadlines so close ahead
+    /// that they come before it runs again. On the board nothing costs `timer`
+    /// more.
+    Close = 8,
 }
 
 /// How long a [`Fault::Flood`] lasts.
@@ -55,6 +63,18 @@ pub fn flood(clock: &impl Clock, bus: bool) {
         // Ahead by so little that the timer keeps interrupting.
         if let Some(t) = clock.now().checked_add(Duration::from_micros(5)) {
             TimerClient::new(DRIVER_TO_TIMER).set(t);
+        }
+    }
+}
+
+/// What a driver does in a [`Fault::Close`]. The time is the board's: there the
+/// timer's domain spends most on a call with a deadline 2.75 to 3.25 us ahead.
+pub fn close_deadlines(clock: &impl Clock) {
+    let timer = TimerClient::new(DRIVER_TO_TIMER);
+    let end = clock.now().checked_add(FLOOD);
+    while end.is_some_and(|end| clock.now() < end) {
+        if let Some(t) = clock.now().checked_add(Duration::from_micros(3)) {
+            timer.set(t);
         }
     }
 }

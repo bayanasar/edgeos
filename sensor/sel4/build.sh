@@ -9,6 +9,9 @@
 #                         images for qemu.sh alone
 #   build.sh faults WORK  after image, in WORK/out/faults, the images that
 #                         qemu/faults.txt lists, for qemu.sh WORK faults
+#   build.sh board-faults WORK
+#                         after image, the images of board-faults.txt in
+#                         WORK/out/board-faults, for the board
 #   build.sh meter WORK   after image, in WORK/out/meter, images that measure on
 #                         the board: costs.img from meter.system, load.img from
 #                         load.system, and lateness.img and lateness-two.img,
@@ -33,7 +36,7 @@ config=debug
 rust_sel4_rev=$(sed -n 's/^sel4 = .*rev = "\([0-9a-f]*\)".*/\1/p' "$script_dir/Cargo.toml")
 
 usage() {
-    echo "usage: $0 sdk|image|faults|meter WORK" >&2
+    echo "usage: $0 sdk|image|faults|board-faults|meter WORK" >&2
     exit 2
 }
 [[ $# -eq 2 ]] || usage
@@ -87,6 +90,43 @@ helpers="
             -r /work/out/\$img.txt -o /work/out/\$img.img
     }
 "
+
+# Images with a domain that goes wrong, or several: LIST names them, and the
+# programs with the feature fault are in OUT/programs.
+fault_images='
+    # Two little-endian words, for PLAN in common/src/fault.rs.
+    plan() { # fault event
+        case $1 in
+        stop) n=1 ;; spin) n=2 ;; leave) n=3 ;; sleep) n=4 ;; flood) n=5 ;; stuck) n=6 ;; line) n=7 ;;
+        close) n=8 ;;
+        *) echo "no fault $1" >&2; exit 1 ;;
+        esac
+        python3 -c "import struct, sys
+sys.stdout.buffer.write(struct.pack(\"<2I\", $n, $2))"
+    }
+    fault_images() { # list out domain-dir...
+        list=$1 out=$2
+        shift 2
+        others="$*"
+        grep "^[^#]" $list | while read -r name faults; do
+            dir=/work/out/$out/$name
+            mkdir $dir
+            set -- $faults
+            while [ $# -gt 0 ]; do
+                domain=$1 fault=$2 event=$3
+                shift 3
+                if [ $fault = liar ]; then
+                    cp /work/out/$out/programs/liar.elf $dir/$domain.elf
+                    continue
+                fi
+                plan $fault $event >$dir/plan
+                aarch64-linux-gnu-objcopy --update-section .fault=$dir/plan \
+                    /work/out/$out/programs/$domain.elf $dir/$domain.elf
+            done
+            pack matrix.system $out/$name $dir $others
+        done
+    }
+'
 
 case $action in
 sdk)
@@ -151,38 +191,30 @@ faults)
     stage
     # A domain that goes wrong is built with the feature fault. All others in
     # its image are those of out/qemu-only/matrix.img.
-    "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers"'
+    "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers$fault_images"'
         out=/work/out/faults
         rm -rf $out
         domains $out/programs --workspace --exclude pd-flood --exclude pd-meter \
             --features pd-common/fault,pd-i2c-imx/byte-time,pd-tmu/stand-in
-        # Two little-endian words, for PLAN in common/src/fault.rs.
-        plan() { # fault event
-            case $1 in
-            stop) n=1 ;; spin) n=2 ;; leave) n=3 ;; sleep) n=4 ;; flood) n=5 ;; stuck) n=6 ;; line) n=7 ;;
-            *) echo "no fault $1" >&2; exit 1 ;;
-            esac
-            python3 -c "import struct, sys
-sys.stdout.buffer.write(struct.pack(\"<2I\", $n, $2))"
-        }
-        grep "^[^#]" qemu/faults.txt | while read -r name faults; do
-            mkdir $out/$name
-            set -- $faults
-            while [ $# -gt 0 ]; do
-                domain=$1 fault=$2 event=$3
-                shift 3
-                if [ $fault = liar ]; then
-                    cp $out/programs/liar.elf $out/$name/$domain.elf
-                    continue
-                fi
-                plan $fault $event > $out/$name/plan
-                aarch64-linux-gnu-objcopy --update-section .fault=$out/$name/plan \
-                    $out/programs/$domain.elf $out/$name/$domain.elf
-            done
-            pack matrix.system faults/$name $out/$name /work/out/qemu-only /work/out
-        done
+        fault_images qemu/faults.txt faults /work/out/qemu-only /work/out
     '
     echo "Images: $work/out/faults"
+    ;;
+board-faults)
+    [[ -f $work/out/timer.elf ]] || {
+        echo "No $work/out/timer.elf: run '$0 image $work' first" >&2
+        exit 1
+    }
+    stage
+    # As faults, but the other domains are those of matrix.img, and nothing
+    # stands in for a byte's time on the bus or for the thermal unit.
+    "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers$fault_images"'
+        out=/work/out/board-faults
+        rm -rf $out
+        domains $out/programs --workspace --exclude pd-flood --exclude pd-meter --features pd-common/fault
+        fault_images board-faults.txt board-faults /work/out
+    '
+    echo "Images: $work/out/board-faults"
     ;;
 meter)
     [[ -f $work/out/timer.elf ]] || {

@@ -73,9 +73,16 @@ impl Driver {
                     failing = true;
                 }
             }
-            if fault::event(&[Fault::Stop, Fault::Spin, Fault::Flood]).is_some() && !flooded {
-                flooded = true;
-                fault::flood(&clock, self.on_bus);
+            match fault::event(&[Fault::Stop, Fault::Spin, Fault::Flood, Fault::Close]) {
+                Some(Fault::Flood) if !flooded => {
+                    flooded = true;
+                    fault::flood(&clock, self.on_bus);
+                }
+                Some(Fault::Close) if !flooded => {
+                    flooded = true;
+                    fault::close_deadlines(&clock);
+                }
+                _ => {}
             }
             n = n.saturating_add(1);
             self.report(n, refused, &clock);

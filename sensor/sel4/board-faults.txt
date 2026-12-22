@@ -1,0 +1,20 @@
+# The images of build.sh board-faults, in the form of qemu/faults.txt. On the
+# board a byte takes its time by itself, so i2c_imx's faults that need it made
+# (stuck, line) are left to QEMU. An event of timer's line and stuck is a write
+# to its status register, one for each deadline set.
+#
+# image            domain   fault  event
+bmp280-stops       bmp280   stop   10
+bmp280-spins       bmp280   spin   10
+pcf8591-leaves     pcf8591  leave  41
+pcf8591-lies       pcf8591  liar   -
+bmp280-floods      bmp280   flood  10
+tmu-deadlines      tmu      close  10
+consumer-floods    consumer flood  10
+all-flood          bmp280   flood  10  pcf8591  flood  10  tmu      flood  10  consumer flood  10
+i2c-stops          i2c-imx  stop   311
+i2c-spins          i2c-imx  spin   311
+matrix-stops       matrix   stop   10
+timer-stops        timer    stop   1000
+timer-line         timer    line   1000
+timer-stuck        timer    stuck  1000

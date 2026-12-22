@@ -11,7 +11,7 @@ bench = false
 doctest = false
 
 [features]
-# For QEMU only, never for the board: see src/fault.rs.
+# For images that go wrong on purpose: see src/fault.rs.
 fault = []
 # For measuring only: see src/meter.rs.
 meter = []

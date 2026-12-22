@@ -36,7 +36,7 @@ use sel4_microkit::{
 };
 use sensor_core::bus::Instant;
 use sensor_deadlines::{Alarm, Deadlines};
-use sensor_imx_gpt::{Arm, CNT, Compare, ImxGpt, Regs};
+use sensor_imx_gpt::{Arm, CNT, Compare, IR, ImxGpt, Regs, SR};
 
 /// How long the timer's rate is measured for at start: 16 ms, which spins.
 /// A counter tick is then about 21 ppm of the rate, 1 us over a 50 ms
@@ -65,8 +65,14 @@ impl Regs for Mmio {
         unsafe { self.0.as_ptr().add(offset).cast::<u32>().read_volatile() }
     }
 
-    fn write(&mut self, offset: usize, value: u32) {
+    fn write(&mut self, offset: usize, mut value: u32) {
         assert!(offset <= CNT && offset.is_multiple_of(4));
+        match offset {
+            // As if the flags could not be cleared, or nothing lowered the line.
+            SR if fault::event(&[Fault::Line, Fault::Stuck]).is_some() => return,
+            IR if fault::event(&[Fault::Stuck]).is_some() => value |= self.read(IR),
+            _ => {}
+        }
         // SAFETY: as above.
         unsafe {
             self.0
