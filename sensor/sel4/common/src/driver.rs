@@ -16,13 +16,15 @@ use crate::{
     DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER, TimerClient, TimerClock, i2c_counts,
 };
 
-/// A driver prints twice, once each, how things went: after this many samples
-/// plus its sensor's ID its own pushes and sleeps, and three samples later,
-/// if it is asked to, the bus's counts. Printing is slow, and slower under a
+/// A driver prints how things went once: its own pushes and sleeps after this
+/// many samples and 3 more for each step of its sensor's ID, and, if it is asked
+/// to, the bus's counts 12 after this many. Printing is slow, and slower under a
 /// budget: a character takes 87 us at 115200 baud, so a budget of 40 us in 1000
-/// allows one in about 2 ms, and a line can cost its driver a frame. It comes
-/// after the consumer's first report, and never two for the same frame.
-const REPORT_AFTER: u32 = 26;
+/// allows one in about 2 ms, a line takes longer than a frame, and two domains
+/// that print at once mix their lines. On the board the consumer's first report
+/// lasts from the 25th frame to about the 35th, and the next comes after the
+/// 60th. The drivers' lines go in between, each with time to itself.
+const REPORT_AFTER: u32 = 38;
 
 /// Puts `sample` in the slot of the driver that calls. The label of a refusal
 /// if it is not accepted.
@@ -81,7 +83,7 @@ impl Driver {
     }
 
     fn report(&self, n: u32, refused: u32, clock: &TimerClock) {
-        let own = REPORT_AFTER + self.sensor_id;
+        let own = REPORT_AFTER + 3 * self.sensor_id;
         if n == own {
             debug_println!(
                 "{}: samples={n} refused={refused} {}",
@@ -89,7 +91,7 @@ impl Driver {
                 clock.sleeps()
             );
         }
-        if n == own + 3
+        if n == REPORT_AFTER + 12
             && self.bus_counts
             && let Some(counts) = i2c_counts(DRIVER_TO_I2C)
         {

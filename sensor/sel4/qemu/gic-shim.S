@@ -3,7 +3,7 @@
 // GIC has no security extensions and resets every interrupt to group 0,
 // which seL4 does not take on this platform: put all SPIs and CPU 0's SGIs
 // and PPIs in group 1. Then start the first watchdog, which nothing serves, so
-// that every run ends after 4 s of the machine's own time, and enter the
+// that every run ends after 7 s of the machine's own time, and enter the
 // Microkit loader at its link address.
     .global _start
 _start:
@@ -15,8 +15,8 @@ _start:
     b.ne 1b
     ldr  x1, =0x38890080        // CPU 0's GICR_IGROUPR0: INTIDs 0 to 31
     str  w2, [x1]
-    ldr  x1, =0x30280000        // WDOG1_WCR: 8 half seconds, no reset now, enable
-    mov  w2, #0x0734
+    ldr  x1, =0x30280000        // WDOG1_WCR: 14 half seconds, no reset now, enable
+    mov  w2, #0x0d34
     strh w2, [x1]
     dsb  sy
     ldr  x16, =0x41000000

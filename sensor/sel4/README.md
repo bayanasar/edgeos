@@ -97,15 +97,16 @@ may block for as long as their sensor or the next frame takes.
   the meantime. Each driver counts how its sleeps end: woken by the timer's
   signal at the end (`timer`), signals the counter clock overrules (`early`,
   after which it asks again), and sleeps spun to the end because the timer
-  could not help (`spun`). It prints them once, after 27, 28 or 29 samples, as
-  `bmp280: samples=... refused=... timer=... early=... spun=...`, and after 30
+  could not help (`spun`). It prints them once, after 41, 44 or 47 samples, as
+  `bmp280: samples=... refused=... timer=... early=... spun=...`, and after 50
   `bmp280` prints the counts of `i2c_imx` as
   `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`.
-  A line at 115200 baud takes milliseconds to print, and under a budget of 40
-  us in 1000 about 2 ms a character, so a line can cost its driver a frame.
-  The lines are few and short, come after the first 25 frames, and never two
-  for the same frame. For the same reason `i2c_imx` hands its counts out and
-  never prints in a call: every client would wait for the line.
+  A line at 115200 baud takes milliseconds to print, and under a budget of 40 us
+  in 1000 about 2 ms a character. So the lines are few and short, and come
+  between the first and the second report of `consumer`, one at a time: two
+  domains that print at once mix their lines. For the same reason `i2c_imx`
+  hands its counts out and never prints in a call: every client would wait for
+  the line.
 - `tmu` runs `sensor-imx-tmu` on the mapped page, with the same loop. It has
   no clock and no fuses, so the boot loader must leave the unit clocked and
   calibrated. It prints at start whether it is calibrated, and each sample has
@@ -345,7 +346,7 @@ thermal unit's slot is fresh in all frames of the last two runs, 60 ms old,
 where stand-in registers fill it. In `matrix.img` itself, which QEMU gives no
 thermal unit, `tmu` says once `no sample: NotReady` and the other two slots
 are fresh in all. With bytes that take 90 us,
-`transfers=215 irq=1121 expired=0`: 1121 is the number of bytes on the bus, so
+`transfers=355 irq=1841 expired=0`: 1841 is the number of bytes on the bus, so
 the controller's interrupt ended the wait for each.
 
 ## Results on the board and in QEMU before there were frames

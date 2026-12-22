@@ -19,7 +19,7 @@ for sensor in "$@"; do
         -device at24c-eeprom,bus=i2c-bus.3,rom-size=512,address-size=1,address=$address,drive=$sensor"
 done
 # The limit is for a machine that never gets there. It is long because a run is
-# up to 2 * 10^9 emulated instructions, whatever else the host is doing.
+# up to 3.5 * 10^9 emulated instructions, whatever else the host is doing.
 # shellcheck disable=SC2086
 timeout 600 qemu-system-aarch64 -M imx8mp-evk -m 6G -display none -monitor none \
     -icount shift=1,sleep=off -no-reboot -serial null -serial null -serial stdio \

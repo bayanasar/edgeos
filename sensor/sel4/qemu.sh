@@ -32,7 +32,7 @@
 #   some microseconds early, and the timer domain sets it again.
 # - Its time is counted in instructions, 2 ns each (-icount), so a busy host
 #   cannot make a transfer miss its deadline and two runs of one image print
-#   the same. It says nothing about how fast the board is. Each run lasts 4 s
+#   the same. It says nothing about how fast the board is. Each run lasts 7 s
 #   of that time, until a watchdog resets the machine.
 # The sensors are QEMU's at24c EEPROM. As the BMP280 it holds a module's
 # registers, the same as in sensor-imx-i2c's tests: it answers the driver's
@@ -130,33 +130,33 @@ sleeps() { # log what driver number
 
 check_images() {
     frames empty.log 'empty bus' "$missing" "$missing" "$missing"
-    sleeps empty.log 'empty bus' bmp280 27
+    sleeps empty.log 'empty bus' bmp280 41
     check empty.log 'bmp280: no sample: Bus(Timeout)' \
         'empty bus: every transfer ends in a timeout'
-    check empty.log 'I2C_WAITS: transfers=30 irq=0 expired=30 early=0 polled=0 ' \
+    check empty.log 'I2C_WAITS: transfers=50 irq=0 expired=50 early=0 polled=0 ' \
         'empty bus: the timer, not the controller, ended every wait, at its deadline'
 
-    # A driver prints how its sleeps ended after 27, 28 or 29 samples, and the
-    # BMP280's the counts of the bus after 30. The BMP280 takes 5 transfers to
+    # A driver prints how its sleeps ended after 41, 44 or 47 samples, and the
+    # BMP280's the counts of the bus after 50. The BMP280 takes 5 transfers to
     # start and 3 for each sample, a sleep for its start-up, and one for each
     # sample's time and one for its conversion.
     frames bmp280.log 'BMP280 alone' "$fresh, $air" "$missing" "$missing"
-    sleeps bmp280.log 'BMP280 alone' bmp280 55
-    check bmp280.log 'I2C_WAITS: transfers=95 irq=0 expired=0 early=0 polled=0 ' \
+    sleeps bmp280.log 'BMP280 alone' bmp280 83
+    check bmp280.log 'I2C_WAITS: transfers=155 irq=0 expired=0 early=0 polled=0 ' \
         'BMP280 alone: no byte was waited for'
 
     frames two.log 'both sensors' "$fresh, $air" "$fresh, $volts" "$missing"
-    sleeps two.log 'both sensors' bmp280 55
-    sleeps two.log 'both sensors' pcf8591 28
-    check two.log 'I2C_WAITS: transfers=215 irq=0 expired=0 early=0 polled=0 ' \
-        'both sensors: 95 and 120 transfers ran'
+    sleeps two.log 'both sensors' bmp280 83
+    sleeps two.log 'both sensors' pcf8591 44
+    check two.log 'I2C_WAITS: transfers=355 irq=0 expired=0 early=0 polled=0 ' \
+        'both sensors: 155 and 200 transfers ran'
 
     frames two-adc-missing.log 'PCF8591 missing' "$fresh, $air" "$missing" "$missing"
-    sleeps two-adc-missing.log 'PCF8591 missing' bmp280 55
+    sleeps two-adc-missing.log 'PCF8591 missing' bmp280 83
     check two-adc-missing.log 'pcf8591: no sample: Bus(Timeout)' \
         'PCF8591 missing: its transfers end in timeouts'
-    check two-adc-missing.log 'I2C_WAITS: transfers=125 irq=0 expired=30 early=0 polled=0 answered=[1-9]' \
-        'PCF8591 missing: 95 transfers of the BMP280 ran, and calls were answered while the others hung'
+    check two-adc-missing.log 'I2C_WAITS: transfers=205 irq=0 expired=50 early=0 polled=0 answered=[1-9]' \
+        'PCF8591 missing: 155 transfers of the BMP280 ran, and calls were answered while the others hung'
 
     frames three-no-unit.log 'all three drivers' "$fresh, $air" "$fresh, $volts" "$missing"
     check three-no-unit.log 'tmu: no sample: NotReady' \
@@ -166,10 +166,10 @@ check_images() {
     # the PCF8591's.
     three='all three sensors, bytes that take 90 us'
     frames three.log "$three" "$fresh, $air" "$fresh, $volts" "$fresh, $chip"
-    sleeps three.log "$three" bmp280 55
-    sleeps three.log "$three" pcf8591 28
-    sleeps three.log "$three" tmu 29
-    check three.log 'I2C_WAITS: transfers=215 irq=1121 expired=0 early=0 polled=0 answered=[1-9]' \
+    sleeps three.log "$three" bmp280 83
+    sleeps three.log "$three" pcf8591 44
+    sleeps three.log "$three" tmu 47
+    check three.log 'I2C_WAITS: transfers=355 irq=1841 expired=0 early=0 polled=0 answered=[1-9]' \
         "$three: the interrupt ended the wait for each, and calls were answered meanwhile"
 
     # The BMP280 driver's transfers each wait for one that hangs, so its first
@@ -188,7 +188,7 @@ check_faults() {
     ends='F\{10\}S\{4\}-\{11\} age .* us'
     # What each driver prints once: it goes on, and matrix answers its pushes.
     goes_on() { # log what driver
-        check "$1" "$3: samples=2[7-9] refused=0 " "$2: the $3 driver goes on, and its pushes are taken"
+        check "$1" "$3: samples=4[147] refused=0 " "$2: the $3 driver goes on, and its pushes are taken"
     }
 
     # One driver goes wrong, and the other two notice nothing.
@@ -230,7 +230,7 @@ check_faults() {
     # Each try ends in an error that its driver is told of, so it tries again.
     for name in bmp280 pcf8591; do
         check i2c-stuck.log "$name: no sample: Bus(Timeout)" "i2c-stuck: the $name driver is told"
-        check i2c-stuck.log "$name: samples=2[7-9] refused=0 " "i2c-stuck: the $name driver goes on trying"
+        check i2c-stuck.log "$name: samples=4[147] refused=0 " "i2c-stuck: the $name driver goes on trying"
     done
 
     # The controller's interrupt line stays up. The bus does without it.
