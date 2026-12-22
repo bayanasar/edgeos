@@ -213,9 +213,10 @@ anything else:
   that makes it and the rest to the next. An interrupt is seen as a gap in the
   domain's readings of the clock.
 - `load.img` (`load.system`, `meter/src/hammer.rs`, `meter/src/observer.rs`):
-  the servers as they ship, but with budgets that never run out, a client with a
-  client's budget that costs them as much as it can in one way after the other,
-  and below them a domain that adds up how much of each 1000 us the others ran.
+  the servers as they ship, but with budgets that never run out and an address
+  without a chip in place of the PCF8591's, a client with a client's budget that
+  costs them as much as it can in one way after the other, and below them a
+  domain that adds up how much of each 1000 us the others ran.
 - `lateness.img` and `lateness-two.img`: `matrix.system` and `two-sensors.system`
   with a `consumer` that measures how late each of 1000 frames gets to it.
 

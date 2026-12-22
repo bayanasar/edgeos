@@ -68,4 +68,10 @@
         <end pd="costs" id="3" pp="true" notify="false" />
         <end pd="matrix" id="4" />
     </channel>
+
+    <!-- As the PCF8591's client, but at an address where there is no chip. -->
+    <channel>
+        <end pd="costs" id="4" pp="true" notify="false" />
+        <end pd="i2c_imx" id="3" />
+    </channel>
 </system>

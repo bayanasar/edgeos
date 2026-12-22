@@ -229,12 +229,15 @@ meter)
     "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers"'
         out=/work/out/meter
         rm -rf $out
-        domains $out/programs -p pd-timer -p pd-i2c-imx -p pd-matrix -p pd-meter --features pd-common/meter
-        mkdir $out/lateness $out/programs-as-shipped
-        mv $out/programs/hammer.elf $out/programs/observer.elf $out/programs-as-shipped
+        domains $out/programs -p pd-timer -p pd-i2c-imx -p pd-matrix -p pd-meter \
+            --features pd-common/meter,pd-common/nobody
+        mkdir $out/lateness $out/load
+        mv $out/programs/hammer.elf $out/programs/observer.elf $out/load
+        # As it ships but for one address.
+        domains $out/load -p pd-i2c-imx --features pd-common/nobody
         mv $out/programs/lateness.elf $out/lateness/consumer.elf
         pack meter.system meter/costs $out/programs
-        pack load.system meter/load $out/programs-as-shipped /work/out
+        pack load.system meter/load $out/load /work/out
         pack matrix.system meter/lateness $out/lateness /work/out
         pack two-sensors.system meter/lateness-two $out/lateness /work/out
     '

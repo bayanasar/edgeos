@@ -29,29 +29,28 @@ pub enum Way {
     Transfers(&'static [u8]),
     /// As above, and calls all the time that they last.
     TransfersAndCalls,
+    /// Reads of one byte, with this many refused calls while each lasts.
+    TransfersAndRefused(u32),
+    /// Reads from an address where there is no chip: the transfer ends after
+    /// the first byte. With this many refused calls while each lasts.
+    Nobody(u32),
+    /// Reads of one byte that have to be over this many microseconds after the
+    /// submit: too soon for some of them.
+    Hasty(u64),
+    /// The sensor's soft reset, then transfers for as long as the chip refuses
+    /// them, and again.
+    Reset,
 }
 
-pub const WAYS: [Way; 43] = [
+pub const WAYS: [Way; 50] = [
     Way::Nothing,
     Way::Set,
     Way::Cancel,
     Way::TimerLongest,
     Way::SetAhead(2000),
-    Way::SetAhead(2400),
-    Way::SetAhead(2450),
     Way::SetAhead(2500),
-    Way::SetAhead(2550),
-    Way::SetAhead(2600),
-    Way::SetAhead(2650),
-    Way::SetAhead(2700),
     Way::SetAhead(2750),
-    Way::SetAhead(2800),
-    Way::SetAhead(2850),
-    Way::SetAhead(2900),
-    Way::SetAhead(2950),
     Way::SetAhead(3000),
-    Way::SetAhead(3050),
-    Way::SetAhead(3100),
     Way::SetAhead(3250),
     Way::SetAhead(3500),
     Way::SetAhead(4000),
@@ -76,6 +75,25 @@ pub const WAYS: [Way; 43] = [
     Way::Transfers(&[0xF4, 0]),
     Way::Transfers(&[]),
     Way::TransfersAndCalls,
+    Way::TransfersAndRefused(1),
+    Way::TransfersAndRefused(2),
+    Way::TransfersAndRefused(3),
+    Way::TransfersAndRefused(5),
+    Way::Nobody(0),
+    Way::Nobody(1),
+    Way::Nobody(2),
+    Way::Nobody(3),
+    Way::Nobody(5),
+    Way::Hasty(10),
+    Way::Hasty(20),
+    Way::Hasty(40),
+    Way::Hasty(70),
+    Way::Hasty(100),
+    Way::Hasty(150),
+    Way::Hasty(200),
+    Way::Hasty(220),
+    Way::Hasty(240),
+    Way::Reset,
     Way::Nothing,
 ];
 

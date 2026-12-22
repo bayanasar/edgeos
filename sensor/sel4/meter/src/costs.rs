@@ -24,11 +24,11 @@ use core::time::Duration;
 use pd_common::meter::{Server, last, ticks};
 use pd_common::{
     BMP280_ADDR, BMP280_ID, CounterClock, DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER,
-    OP_I2C_COUNTS, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, wait_input,
+    OP_I2C_COUNTS, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, PCF8591_ADDR, wait_input,
 };
 use sel4_microkit::{
     Channel, MessageInfo, Never, debug_println, memory_region_symbol, protection_domain,
-    with_msg_regs_mut,
+    with_msg_regs, with_msg_regs_mut,
 };
 use sensor_core::bus::{Clock, Instant};
 use sensor_core::sample::{self, Kind, Sample, Unit};
@@ -147,6 +147,11 @@ struct Call {
     label: u64,
     count: usize,
 }
+
+/// As which client of the controller's domain, and at which address.
+const SENSOR: (Channel, u8) = (DRIVER_TO_I2C, BMP280_ADDR);
+/// Its channel as a client whose address no chip answers.
+const NOBODY: Channel = Channel::new(4);
 
 /// What this domain, as the BMP280 driver, calls each server on.
 const TIMER: (Channel, Server) = (DRIVER_TO_TIMER, Server::Timer);
@@ -340,7 +345,15 @@ impl Meter {
     /// A transfer of `bytes` bytes on the bus, the addresses included: the submit up
     /// to where the controller's domain blocks for the first byte, each
     /// interrupt after it, and the last, which also stops the bus.
-    fn transfer(&mut self, name: &str, cold: bool, write: &[u8], read: usize, bytes: usize) {
+    fn transfer(
+        &mut self,
+        name: &str,
+        cold: bool,
+        (to, addr): (Channel, u8),
+        write: &[u8],
+        read: usize,
+        bytes: usize,
+    ) {
         let mut spare = 0u32;
         let mut words = [0; REQUEST_WORDS];
         for _ in 0..COLD {
@@ -350,13 +363,13 @@ impl Meter {
                 .now()
                 .checked_add(Duration::from_millis(20))
                 .unwrap();
-            let n = request_to_words(BMP280_ADDR, write, read, deadline, &mut words).unwrap();
+            let n = request_to_words(addr, write, read, deadline, &mut words).unwrap();
             if cold {
                 self.walk.all();
             }
             fill(&words[..n]);
             let a = ticks();
-            DRIVER_TO_I2C.pp_call(MessageInfo::new(I2C_SUBMIT, n));
+            to.pp_call(MessageInfo::new(I2C_SUBMIT, n));
             let b = ticks();
             self.series[0].add(b - a);
             let mut sum = b - a;
@@ -376,12 +389,66 @@ impl Meter {
             self.series[3].add(sum);
             self.series[4].add(ticks() - a);
             // Signals of the timer or the matrix may be left from before.
-            while wait_input() & (1 << DRIVER_TO_I2C.index()) == 0 {}
-            DRIVER_TO_I2C.pp_call(MessageInfo::new(I2C_COLLECT, 0));
+            while wait_input() & (1 << to.index()) == 0 {}
+            to.pp_call(MessageInfo::new(I2C_COLLECT, 0));
         }
         self.print(name, cold, &["submit", "byte", "last", "all", "time"]);
         if spare > 0 {
             debug_println!("COST {name}: {spare} without a gap for each byte");
+        }
+    }
+}
+
+impl Meter {
+    /// Whether the sensor refuses its address after a soft reset, and for how
+    /// long: tries one short transfer after the other from the reset on.
+    ///
+    /// Each time it first writes to the mode register, asleep but with the
+    /// measurements on, and looks whether the reset has cleared it.
+    fn refusal(&mut self) {
+        const MODE: u8 = 0xF4;
+        const ON: u8 = 0b001 << 5 | 0b001 << 2;
+        let (mut most, mut resets) = (0, 0);
+        for _ in 0..100 {
+            self.quiet();
+            let set = self.short_transfer(&[MODE, ON], 0);
+            let on = self.short_transfer(&[MODE], 1);
+            let sent = self.short_transfer(&[0xE0, 0xB6], 0);
+            let reset = ticks();
+            let mut refused = 0;
+            let mut start = ticks();
+            while self.short_transfer(&[0xD0], 0).is_err() && refused < 1000 {
+                refused += 1;
+                start = ticks();
+            }
+            // From the reset's end to the start of the first that it took.
+            self.series[0].add(start - reset);
+            most = most.max(refused);
+            let settled = ticks() + self.ticks_of(5_000_000);
+            while ticks() < settled {}
+            let off = self.short_transfer(&[MODE], 1);
+            resets += u32::from([set, on, sent, off] == [Ok(0), Ok(ON), Ok(0), Ok(0)]);
+        }
+        self.print("i2c-after-reset", false, &["refuses-for"]);
+        debug_println!(
+            "COST i2c-after-reset: {resets} of 100 took, at most {most} transfers refused"
+        );
+    }
+
+    /// Writes to the sensor, then reads `read` bytes. Returns the first of them,
+    /// or 0 if there is none, or the status's label.
+    fn short_transfer(&mut self, write: &[u8], read: usize) -> Result<u8, u64> {
+        let mut words = [0; REQUEST_WORDS];
+        let deadline = self.clock.now().checked_add(Duration::from_millis(20));
+        let n = request_to_words(BMP280_ADDR, write, read, deadline.unwrap(), &mut words).unwrap();
+        fill(&words[..n]);
+        DRIVER_TO_I2C.pp_call(MessageInfo::new(I2C_SUBMIT, n));
+        while wait_input() & (1 << DRIVER_TO_I2C.index()) == 0 {}
+        let reply = DRIVER_TO_I2C.pp_call(MessageInfo::new(I2C_COLLECT, 0));
+        let first = with_msg_regs(|mrs| mrs[0].to_ne_bytes()[0]);
+        match reply.label() {
+            0 => Ok(if read > 0 { first } else { 0 }),
+            label => Err(label),
         }
     }
 }
@@ -531,13 +598,17 @@ fn init() -> Never {
     for cold in [false, true] {
         // The shortest that a client can submit, both harmless: the number of
         // the register to read next, and a read from it.
-        m.transfer("i2c-write-2", cold, &[0xD0], 0, 2);
-        m.transfer("i2c-read-2", cold, &[], 1, 2);
+        m.transfer("i2c-write-2", cold, SENSOR, &[0xD0], 0, 2);
+        m.transfer("i2c-read-2", cold, SENSOR, &[], 1, 2);
         // The sensor's mode register, to asleep, which it is.
-        m.transfer("i2c-write-3", cold, &[0xF4, 0], 0, 3);
+        m.transfer("i2c-write-3", cold, SENSOR, &[0xF4, 0], 0, 3);
+        // No chip answers, so the first byte is the last.
+        m.transfer("i2c-nobody-1", cold, (NOBODY, PCF8591_ADDR), &[], 1, 1);
         // Its number.
-        m.transfer("i2c-read-4", cold, &[0xD0], 1, 4);
+        m.transfer("i2c-read-4", cold, SENSOR, &[0xD0], 1, 4);
     }
+    m.refusal();
+
     // The most of 20: some of them were interrupted.
     let mhz = (0..20).map(|_| processor_mhz(m.clock.hz())).max();
     debug_println!("COST processor at {} MHz", mhz.unwrap_or(0));

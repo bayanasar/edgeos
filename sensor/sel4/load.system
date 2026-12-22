@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!--
-  For measuring on the board, never to ship: the three servers as they ship,
-  but with budgets that never run out, a client with a client's budget that
-  costs them as much as it can (meter/src/hammer.rs), and below them all the
-  domain that measures how much that is (meter/src/observer.rs).
+  For measuring on the board, never to ship: the three servers as they ship, but
+  with budgets that never run out and with an address at which there is no chip
+  in place of the PCF8591's, a client with a client's budget that costs them as
+  much as it can (meter/src/hammer.rs), and below them all the domain that
+  measures how much that is (meter/src/observer.rs).
 -->
 <system>
     <memory_region name="i2c4_regs" size="0x1000" phys_addr="0x30a50000" />
@@ -67,5 +68,11 @@
     <channel>
         <end pd="hammer" id="3" pp="true" notify="false" />
         <end pd="matrix" id="4" />
+    </channel>
+
+    <!-- As the PCF8591's client, but at an address where there is no chip. -->
+    <channel>
+        <end pd="hammer" id="4" pp="true" notify="false" />
+        <end pd="i2c_imx" id="3" />
     </channel>
 </system>

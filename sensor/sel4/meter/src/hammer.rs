@@ -12,7 +12,7 @@ use core::time::Duration;
 use patterns::{WAYS, Way, count, current};
 use pd_common::{
     BMP280_ADDR, BMP280_ID, CounterClock, DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER,
-    OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, Timeout, TimerClient, wait_input,
+    OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, PCF8591_ADDR, Timeout, TimerClient, wait_input,
 };
 use sel4_microkit::{Channel, MessageInfo, Never, protection_domain, with_msg_regs_mut};
 use sensor_core::bus::Clock;
@@ -26,6 +26,9 @@ use sensor_wire::{
 const FETCH: Channel = Channel::new(3);
 /// The most words the kernel copies.
 const LONGEST: usize = 120;
+/// The BMP280's soft reset: its register and the value (datasheet
+/// BST-BMP280-DS001, section 4.3.2).
+const RESET: [u8; 2] = [0xE0, 0xB6];
 
 fn call(to: Channel, label: u64, words: &[u64]) {
     with_msg_regs_mut(|mrs| mrs[..words.len()].copy_from_slice(words));
@@ -42,13 +45,38 @@ fn wait_for(channel: Channel) {
     while wait_input() & (1 << channel.index()) == 0 {}
 }
 
+/// Its channel to the controller's domain as a client whose address no chip
+/// answers.
+const NOBODY: Channel = Channel::new(4);
+
 /// Submits a transfer that writes `write`, or, with none, reads one byte.
-fn submit(clock: &CounterClock, write: &[u8]) {
+fn submit(to: Channel, clock: &CounterClock, write: &[u8]) {
+    submit_until(to, clock, write, Duration::from_millis(20));
+}
+
+/// As above, with a deadline this far ahead.
+fn submit_until(to: Channel, clock: &CounterClock, write: &[u8], ahead: Duration) {
     let mut words = [0; REQUEST_WORDS];
-    let deadline = clock.now().checked_add(Duration::from_millis(20)).unwrap();
+    let deadline = clock.now().checked_add(ahead).unwrap();
     let read = usize::from(write.is_empty());
-    let n = request_to_words(BMP280_ADDR, write, read, deadline, &mut words).unwrap();
-    call(DRIVER_TO_I2C, I2C_SUBMIT, &words[..n]);
+    let addr = if to == NOBODY {
+        PCF8591_ADDR
+    } else {
+        BMP280_ADDR
+    };
+    let n = request_to_words(addr, write, read, deadline, &mut words).unwrap();
+    call(to, I2C_SUBMIT, &words[..n]);
+}
+
+/// A transfer from the submit to the collect, with calls that are refused while
+/// it lasts. Returns the status's label.
+fn transfer(to: Channel, clock: &CounterClock, write: &[u8], refused: u32) -> u64 {
+    submit(to, clock, write);
+    for _ in 0..refused {
+        call(to, I2C_SUBMIT, &[0; LONGEST]);
+    }
+    wait_for(to);
+    to.pp_call(MessageInfo::new(I2C_COLLECT, 0)).label()
 }
 
 #[protection_domain]
@@ -69,7 +97,8 @@ fn init() -> Never {
     let longest = [0; LONGEST];
     let mut under_way = false;
     loop {
-        let way = WAYS[current().min(WAYS.len() - 1)];
+        let present = current();
+        let way = WAYS[present.min(WAYS.len() - 1)];
         if under_way && !matches!(way, Way::Transfers(_) | Way::TransfersAndCalls) {
             wait_for(DRIVER_TO_I2C);
             call(DRIVER_TO_I2C, I2C_COLLECT, &[]);
@@ -120,15 +149,30 @@ fn init() -> Never {
                     wait_for(DRIVER_TO_I2C);
                     call(DRIVER_TO_I2C, I2C_COLLECT, &[]);
                 }
-                submit(&clock, write);
+                submit(DRIVER_TO_I2C, &clock, write);
                 under_way = true;
             }
             Way::TransfersAndCalls => {
                 // Refused while a transfer is under way, taken when it is not,
                 // and the collect between them picks up what has ended.
                 call(DRIVER_TO_I2C, I2C_COLLECT, &[]);
-                submit(&clock, &[]);
+                submit(DRIVER_TO_I2C, &clock, &[]);
                 under_way = true;
+            }
+            Way::TransfersAndRefused(n) => {
+                transfer(DRIVER_TO_I2C, &clock, &[], n);
+            }
+            Way::Nobody(n) => {
+                transfer(NOBODY, &clock, &[], n);
+            }
+            Way::Hasty(us) => {
+                submit_until(DRIVER_TO_I2C, &clock, &[], Duration::from_micros(us));
+                wait_for(DRIVER_TO_I2C);
+                call(DRIVER_TO_I2C, I2C_COLLECT, &[]);
+            }
+            Way::Reset => {
+                transfer(DRIVER_TO_I2C, &clock, &RESET, 0);
+                while current() == present && transfer(DRIVER_TO_I2C, &clock, &[], 0) != 0 {}
             }
         }
     }
