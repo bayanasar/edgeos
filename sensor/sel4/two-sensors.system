@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: BSD-3-Clause -->
+<!--
+  rsb3720.system with a second client of the bus: pcf8591, which drives a
+  PCF8591 on the same I2C4 and serves no one. What is said there about the
+  servers, their CLIENTS tables and the priorities holds here too. With
+  pcf8591 all three of GPT1's compares are taken.
+-->
+<system>
+    <memory_region name="i2c4_regs" size="0x1000" phys_addr="0x30a50000" />
+    <memory_region name="gpt1_regs" size="0x1000" phys_addr="0x302d0000" />
+
+    <protection_domain name="timer" priority="254">
+        <program_image path="timer.elf" />
+        <map mr="gpt1_regs" vaddr="0x2000000" perms="rw" cached="false" setvar_vaddr="gpt_regs" />
+        <irq irq="87" id="0" />
+    </protection_domain>
+
+    <protection_domain name="i2c_imx" priority="253">
+        <program_image path="i2c-imx.elf" />
+        <map mr="i2c4_regs" vaddr="0x2000000" perms="rw" cached="false" setvar_vaddr="i2c_regs" />
+        <irq irq="70" id="1" />
+    </protection_domain>
+
+    <protection_domain name="bmp280" priority="200">
+        <program_image path="bmp280.elf" />
+    </protection_domain>
+
+    <protection_domain name="pcf8591" priority="200">
+        <program_image path="pcf8591.elf" />
+    </protection_domain>
+
+    <protection_domain name="consumer" priority="100">
+        <program_image path="consumer.elf" />
+    </protection_domain>
+
+    <channel>
+        <end pd="i2c_imx" id="2" pp="true" />
+        <end pd="timer" id="1" />
+    </channel>
+
+    <channel>
+        <end pd="bmp280" id="2" pp="true" />
+        <end pd="timer" id="2" />
+    </channel>
+
+    <channel>
+        <end pd="pcf8591" id="1" pp="true" />
+        <end pd="timer" id="3" />
+    </channel>
+
+    <channel>
+        <end pd="bmp280" id="0" pp="true" />
+        <end pd="i2c_imx" id="0" />
+    </channel>
+
+    <channel>
+        <end pd="pcf8591" id="0" pp="true" />
+        <end pd="i2c_imx" id="3" />
+    </channel>
+
+    <channel>
+        <end pd="consumer" id="0" pp="true" />
+        <end pd="bmp280" id="1" />
+    </channel>
+</system>

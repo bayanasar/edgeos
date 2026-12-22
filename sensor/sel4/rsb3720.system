@@ -11,8 +11,9 @@
 
   timer and i2c_imx answer every call without waiting, so each can serve
   several clients. timer gives each client one of GPT1's three compares:
-  i2c_imx the first, bmp280 the second. i2c_imx gives each a slot in its
-  queue. A channel here is not enough for a new client: it needs a place in
+  i2c_imx the first, bmp280 the second; the third is for pcf8591, which only
+  two-sensors.system has. i2c_imx gives each a slot in its queue. A channel
+  in the system file is not enough for a new client: it needs a place in
   the server's CLIENTS table, and common its channel constants. Without them
   the server refuses its calls. For i2c_imx that is an I/O error on every
   transfer. A TimerClient takes the refusal for a timer that does not count,

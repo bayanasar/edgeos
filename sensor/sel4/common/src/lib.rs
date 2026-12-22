@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! What the sensor protection domains share: channel numbers and labels from
-//! `rsb3720.system`, the generic timer as a clock, an I2C client that submits
+//! the system files, the generic timer as a clock, an I2C client that submits
 //! transfers to the controller's domain, a timeout client that calls the
 //! timer's and a clock that sleeps with it, and a wait for the domain's own
 //! signals.
@@ -30,6 +30,8 @@ pub const BMP280_FROM_CONSUMER: Channel = Channel::new(1);
 pub const I2C_IRQ: Channel = Channel::new(1);
 /// In the I2C controller's domain: its channel to the timer's domain.
 pub const I2C_TO_TIMER: Channel = Channel::new(2);
+/// In the I2C controller's domain: the PCF8591 domain's channel.
+pub const I2C_FROM_PCF8591: Channel = Channel::new(3);
 /// In the timer's domain: the timer's interrupt.
 pub const TIMER_IRQ: Channel = Channel::new(0);
 /// In the timer's domain: the I2C controller's domain, served by the
@@ -37,8 +39,14 @@ pub const TIMER_IRQ: Channel = Channel::new(0);
 pub const TIMER_FROM_I2C: Channel = Channel::new(1);
 /// In the timer's domain: the BMP280 domain, served by the second compare.
 pub const TIMER_FROM_BMP280: Channel = Channel::new(2);
+/// In the timer's domain: the PCF8591 domain, served by the third compare.
+pub const TIMER_FROM_PCF8591: Channel = Channel::new(3);
 /// In the BMP280 domain: its channel to the timer's domain.
 pub const BMP280_TO_TIMER: Channel = Channel::new(2);
+/// In the PCF8591 domain: its channel to the I2C controller's domain.
+pub const PCF8591_TO_I2C: Channel = Channel::new(0);
+/// In the PCF8591 domain: its channel to the timer's domain.
+pub const PCF8591_TO_TIMER: Channel = Channel::new(1);
 
 /// Label of a request for one sample; the reply's label is
 /// [`sample_status`].

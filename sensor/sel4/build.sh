@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# Build the sensor protection domains into a Microkit image for the RSB-3720.
+# Build the sensor protection domains into Microkit images for the RSB-3720.
 #
 #   build.sh sdk   WORK   Microkit SDK for the RSB-3720, in WORK/microkit
-#   build.sh image WORK   WORK/out/sensor.img from rsb3720.system
+#   build.sh image WORK   WORK/out/sensor.img from rsb3720.system, and
+#                         WORK/out/two-sensors.img from two-sensors.system
 #
 # Both steps run in the pinned seL4 build image. WORK holds the sources,
 # a Rust toolchain of its own and the outputs; nothing is installed on the
@@ -100,10 +101,14 @@ image)
         confirm 'PD_INPUT_CAP_IDX: u64 = 1;' /work/microkit/tool/microkit/src/capdl/builder.rs
         confirm 'INPUT_CAP: sel4::cap::Endpoint = sel4::Cap::from_bits(1);' \
             /work/toolchains/cargo/git/checkouts/rust-sel4-*/${rust_sel4_rev:0:7}/crates/sel4-microkit/base/src/ipc.rs
-        $sdk/bin/microkit rsb3720.system --search-path /work/out --board $board \
-            --config $config -r /work/out/report.txt -o /work/out/sensor.img
+        pack() { # system-file image
+            $sdk/bin/microkit \$1 --search-path /work/out --board $board --config $config \
+                -r /work/out/\$2.txt -o /work/out/\$2.img
+        }
+        pack rsb3720.system sensor
+        pack two-sensors.system two-sensors
     "
-    echo "Image: $work/out/sensor.img"
+    echo "Images: $work/out/sensor.img $work/out/two-sensors.img"
     ;;
 *) usage ;;
 esac

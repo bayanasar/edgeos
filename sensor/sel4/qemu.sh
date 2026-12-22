@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
-# Run WORK/out/sensor.img (from build.sh image WORK) on QEMU's imx8mp-evk,
-# with I2C4 empty and with a BMP280's registers on it, and check the
-# consumer's summary each time.
+# Run the images from build.sh image WORK on QEMU's imx8mp-evk, with nothing,
+# one sensor or both on I2C4, and check the summaries they print.
 #
 #   qemu.sh WORK
 #
@@ -20,9 +19,11 @@
 # - Its time is counted in instructions, 2 ns each (-icount), so a busy host
 #   cannot make a transfer miss its deadline and two runs of one image print
 #   the same. It says nothing about how fast the board is.
-# The BMP280 is QEMU's at24c EEPROM holding a module's registers, the same
-# as in sensor-imx-i2c's tests: it answers the driver's register reads and
-# ignores conversions.
+# The sensors are QEMU's at24c EEPROM. As the BMP280 it holds a module's
+# registers, the same as in sensor-imx-i2c's tests: it answers the driver's
+# register reads and ignores conversions. As the PCF8591 it holds the codes of
+# sensor-pcf8591's tests one byte up, because the driver writes the input's
+# number, reads two bytes and keeps the second.
 set -euo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -32,7 +33,12 @@ source "$script_dir/../../kernel_architecture/sel4/pins.sh"
 [[ $# -eq 1 ]] || { echo "usage: $0 WORK" >&2; exit 2; }
 work=$(cd -- "$1" && pwd)
 docker_work=${DOCKER_WORKSPACE:-$work}
-[[ -f $work/out/sensor.img ]] || { echo "No $work/out/sensor.img: run build.sh image first" >&2; exit 1; }
+for image_file in sensor.img two-sensors.img; do
+    [[ -f $work/out/$image_file ]] || {
+        echo "No $work/out/$image_file: run build.sh image first" >&2
+        exit 1
+    }
+done
 mkdir -p -- "$work/out/qemu"
 cp -- "$script_dir/qemu/gic-shim.S" "$script_dir/qemu/memory.dts" "$work/out/qemu/"
 
@@ -45,30 +51,43 @@ docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,src=$docker_work,d
         -n gic-shim -d gic-shim.bin gic-shim.uimg >/dev/null
     dtc -q -I dts -O dtb -o memory.dtb memory.dts
     python3 - <<PY
-regs = bytearray(512)  # one sector; the chip uses the first 256 bytes
+# A model holds one 512-byte sector and takes one address byte. It shifts its
+# last position up by 8 bits to make room for that byte (at24c_eeprom_send),
+# so either half may answer: both hold the same 256 bytes.
+regs = bytearray(256)
 regs[0xD0] = 0x58      # chip ID
 regs[0x88:0xA0] = bytes.fromhex("906d6e6332004d90c0d5d00b311bc8fff9ff8c3cf8c67017")
 regs[0xF7:0xFD] = bytes.fromhex("551600868c00")
-open("bmp280-regs.bin", "wb").write(regs)
+open("bmp280-regs.bin", "wb").write(regs * 2)
+codes = bytearray(256)
+codes[1:5] = bytes([0, 64, 128, 255])  # AIN0 to AIN3
+open("pcf8591-codes.bin", "wb").write(codes * 2)
 PY
-    run() { # log qemu-option...
-        log=$1; shift
+    # Each run ends when every summary it prints is there to its last figure.
+    run() { # image summaries log qemu-option...
+        img=$1 summaries=$2 log=$3; shift 3
         : > "$log"
         timeout 60 qemu-system-aarch64 -M imx8mp-evk -m 6G -display none -monitor none \
             -icount shift=1,sleep=off -serial null -serial null -serial stdio \
             -kernel gic-shim.uimg -dtb memory.dtb \
-            -device loader,file=/work/out/sensor.img,addr=0x41000000,force-raw=on "$@" \
+            -device loader,file=/work/out/$img,addr=0x41000000,force-raw=on "$@" \
             >> "$log" 2>&1 &
         qemu=$!
-        # The summary is the last line printed; its end shows that all of it is there.
-        while kill -0 $qemu 2>/dev/null && ! grep -aq "SENSOR_RESULT: .* of 5" "$log"; do
+        while kill -0 $qemu 2>/dev/null && [ $summaries -gt \
+            "$(grep -acE "SENSOR_RESULT: .* of 5|PCF8591_RESULT: .* of 100" "$log")" ]; do
             sleep 0.2
         done
         { kill $qemu && wait $qemu; } 2>/dev/null || true
     }
-    run empty.log &
-    run bmp280.log -drive if=none,id=bmp,file=bmp280-regs.bin,format=raw \
-        -device at24c-eeprom,bus=i2c-bus.3,address=0x76,rom-size=512,address-size=1,drive=bmp &
+    eeprom="at24c-eeprom,bus=i2c-bus.3,rom-size=512,address-size=1"
+    bmp280="-drive if=none,id=bmp,file=bmp280-regs.bin,format=raw,snapshot=on
+        -device $eeprom,address=0x76,drive=bmp"
+    pcf8591="-drive if=none,id=pcf,file=pcf8591-codes.bin,format=raw,snapshot=on
+        -device $eeprom,address=0x48,drive=pcf"
+    run sensor.img 1 empty.log &
+    run sensor.img 1 bmp280.log $bmp280 &
+    run two-sensors.img 2 two.log $bmp280 $pcf8591 &
+    run two-sensors.img 2 two-adc-missing.log $bmp280 &
     wait
 '
 
@@ -104,4 +123,20 @@ check bmp280.log 'BMP280_SLEEPS: .* early=0 spun=0' \
     'BMP280 registers on the bus: no early signal, and no sleep spun'
 check empty.log 'BMP280_SLEEPS: timer=0 early=0 spun=0' \
     'empty bus: no sleep, since the chip never answers'
+check two.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
+    'both sensors: 5 samples of the BMP280'
+check two.log 'PCF8591_RESULT: samples=100 nak=0 timeout=0 other=0 of 100' \
+    'both sensors: 100 samples of the PCF8591 in the same time'
+check two.log 'pressure 100526390e-3 Pa temperature 3106e-2 C' \
+    'both sensors: the BMP280'"'"'s values are its own'
+check two.log 'PCF8591_CODES: .*\[(0, 0), (64, 64), (128, 128), (255, 255)\]' \
+    'both sensors: so are the PCF8591'"'"'s, in every sample'
+check two.log 'I2C_WAITS: transfers=420 irq=0 expired=0 early=0 polled=0 ' \
+    'both sensors: 20 and 400 transfers ran'
+check two-adc-missing.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
+    'PCF8591 missing: still 5 samples of the BMP280, though every read of the PCF8591 hangs'
+check two-adc-missing.log 'PCF8591_RESULT: samples=0 nak=0 timeout=100 other=0 of 100' \
+    'PCF8591 missing: its reads end in timeouts'
+check two-adc-missing.log 'I2C_WAITS: .* answered=[1-9]' \
+    'PCF8591 missing: calls were answered while its transfers hung'
 exit $status

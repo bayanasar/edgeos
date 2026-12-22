@@ -236,6 +236,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pd-pcf8591"
+version = "0.1.0"
+dependencies = [
+ "pd-common",
+ "sel4-microkit",
+ "sensor-core",
+ "sensor-pcf8591",
+]
+
+[[package]]
 name = "pd-timer"
 version = "0.1.0"
 dependencies = [
@@ -628,6 +638,13 @@ dependencies = [
 
 [[package]]
 name = "sensor-imx-i2c"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+]
+
+[[package]]
+name = "sensor-pcf8591"
 version = "0.1.0"
 dependencies = [
  "sensor-core",

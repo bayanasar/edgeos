@@ -5,8 +5,8 @@
 //! a signal at a deadline on the shared counter clock, and the domain
 //! signals it on the same channel when its compare matches.
 //!
-//! The domain never blocks inside a call, so unlike i2c_imx it can serve
-//! more than one client: one per compare, with the third still free.
+//! The domain never blocks inside a call, so it can serve one client per
+//! compare: 3.
 
 #![no_std]
 #![no_main]
@@ -16,7 +16,7 @@ use core::time::Duration;
 
 use pd_common::{
     CounterClock, ERR_REQUEST, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, TIMEOUT_PASSED,
-    TIMER_FROM_BMP280, TIMER_FROM_I2C, TIMER_IRQ, TIMER_STOPPED,
+    TIMER_FROM_BMP280, TIMER_FROM_I2C, TIMER_FROM_PCF8591, TIMER_IRQ, TIMER_STOPPED,
 };
 use sel4_microkit::{
     Channel, ChannelSet, Handler, Infallible, MessageInfo, debug_println, memory_region_symbol,
@@ -32,9 +32,10 @@ use sensor_imx_gpt::{Arm, CNT, Compare, ImxGpt, Regs};
 const MEASURE: Duration = Duration::from_millis(16);
 
 /// Each client's channel and the compare that serves it.
-const CLIENTS: [(Channel, Compare); 2] = [
+const CLIENTS: [(Channel, Compare); 3] = [
     (TIMER_FROM_I2C, Compare::One),
     (TIMER_FROM_BMP280, Compare::Two),
+    (TIMER_FROM_PCF8591, Compare::Three),
 ];
 
 /// The register page, mapped uncached.

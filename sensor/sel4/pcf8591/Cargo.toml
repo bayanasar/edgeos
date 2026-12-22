@@ -1,0 +1,18 @@
+[package]
+name = "pd-pcf8591"
+version = "0.1.0"
+description = "The PCF8591 driver with no device access: a client of the I2C and timer domains that serves no one"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "pcf8591"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+pd-common.workspace = true
+sel4-microkit.workspace = true
+sensor-core.workspace = true
+sensor-pcf8591.workspace = true

@@ -8,8 +8,9 @@ Raspberry Pi 5 over Linux, the HC-SR04 through the Linux GPIO transport. The
 DHT and MPU-6050 drivers read Wokwi's device models exactly through an
 RP2040 transport (`rp2040/README.md`) but have run on no real sensor; the
 rotary encoder is tested against the fake bus only. On
-seL4, the BMP280 driver and an i.MX I2C controller driver run in isolated
-Microkit domains on an RSB-3720, so far with no sensor connected
+seL4, the BMP280 driver and an i.MX I2C controller driver, each in an
+isolated Microkit domain, sampled a BMP280 on an RSB-3720; with the PCF8591
+driver as a second client of the bus they have run in QEMU only
 (`sel4/README.md`).
 
 | Crate | What it is |
