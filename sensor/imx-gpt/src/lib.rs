@@ -21,7 +21,7 @@
 #![forbid(unsafe_code)]
 
 use core::time::Duration;
-use sensor_core::bus::{Clock, Instant};
+use sensor_core::bus::Clock;
 
 pub const CR: usize = 0x00;
 pub const PR: usize = 0x04;
@@ -43,6 +43,9 @@ pub const CR_EN_24M: u32 = 1 << 10;
 
 pub const PR_PRESCALER_MASK: u32 = 0xfff;
 pub const PR_PRESCALER24M_SHIFT: u32 = 12;
+
+/// How many times `calibrate` reads the counter for each of its two counts.
+const READINGS: usize = 4;
 
 /// Output compare flags in SR, and the matching interrupt enables in IR,
 /// which use the same bits.
@@ -158,28 +161,44 @@ impl<R: Regs> ImxGpt<R> {
     /// just before this runs, so one count is read and dropped first;
     /// counted, it measured the rate 0.06 % to 0.17 % low over 1 ms.
     ///
+    /// Each count is read several times and the one with the least time between
+    /// its clock readings is used. A caller whose processor time is limited can
+    /// be kept from running between them for most of a millisecond, which would
+    /// put the count that far from the midpoint; the next ones are then read
+    /// without a pause.
+    ///
     /// [`ticks_for`]: ImxGpt::ticks_for
     /// [`start`]: ImxGpt::start
     pub fn calibrate(&mut self, clock: &impl Clock, over: Duration) -> Option<u64> {
         // Waits out any register writes before the timed reads.
         self.count();
-        let before0 = clock.now();
-        let c0 = self.count();
-        let after0 = clock.now();
-        let end = before0.checked_add(over)?;
+        let (c0, twice0) = self.timed_count(clock);
+        let end = clock.now().checked_add(over)?;
         while clock.now() < end {}
-        let before1 = clock.now();
-        let c1 = self.count();
-        let after1 = clock.now();
-        // Twice the time between the midpoints of the two readings.
-        let sum = |a: Instant, b: Instant| i128::from(a.as_nanos()) + i128::from(b.as_nanos());
-        let ns2 = u128::try_from(sum(before1, after1) - sum(before0, after0)).ok()?;
+        let (c1, twice1) = self.timed_count(clock);
+        let ns2 = u128::try_from(twice1 - twice0).ok()?;
         let ticks = u128::from(c1.wrapping_sub(c0));
         if ticks == 0 || ns2 == 0 {
             return None;
         }
         self.hz = u64::try_from(ticks * 2_000_000_000 / ns2).ok()?;
         Some(self.hz)
+    }
+
+    /// The counter, and twice the time, in nanoseconds, of the midpoint of the
+    /// clock readings either side of it: the tightest of [`READINGS`].
+    fn timed_count(&mut self, clock: &impl Clock) -> (u32, i128) {
+        let (mut tightest, mut best) = (i128::MAX, (0, 0));
+        for _ in 0..READINGS {
+            let before = i128::from(clock.now().as_nanos());
+            let count = self.count();
+            let after = i128::from(clock.now().as_nanos());
+            if after - before < tightest {
+                tightest = after - before;
+                best = (count, before + after);
+            }
+        }
+        best
     }
 
     pub fn hz(&self) -> u64 {

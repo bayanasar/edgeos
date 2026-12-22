@@ -466,3 +466,59 @@ fn a_read_held_up_by_the_writes_before_it_does_not_skew_the_rate() {
     // 24 MHz / 8, within a tick, 62.5 Hz over 16 ms.
     assert!(hz.abs_diff(3_000_000) <= 62, "{hz} Hz");
 }
+
+/// A clock whose reader is kept from running once for 900 us, as a domain with
+/// a budget of 100 us in 1000 is: at the first reading from `at` on, either
+/// just before the clock is read or just after it.
+struct Interrupted {
+    clock: Rc<StepClock>,
+    at: Cell<Option<i64>>,
+    before: bool,
+}
+
+impl Clock for Interrupted {
+    fn now(&self) -> Instant {
+        let due = self.at.get().is_some_and(|at| self.clock.peek() >= at);
+        if due {
+            self.at.set(None);
+        }
+        let pause = Duration::from_micros(900);
+        if due && self.before {
+            self.clock.advance(pause);
+        }
+        let now = self.clock.now();
+        if due && !self.before {
+            self.clock.advance(pause);
+        }
+        now
+    }
+
+    fn sleep_until(&self, t: Instant) {
+        self.clock.sleep_until(t);
+    }
+}
+
+#[test]
+fn being_kept_from_running_does_not_skew_the_rate() {
+    // At every reading of the clock in the first 40 us and in the last ones.
+    // Between a count and one of its clock readings, 900 us would move the
+    // midpoint by 450 us, 2.8 % of the 16 ms.
+    let over = Duration::from_millis(16);
+    let mut paused = 0;
+    for us in (0..40).chain(15_960..16_040) {
+        for before in [false, true] {
+            let clock = Rc::new(StepClock::default());
+            let mut gpt = ImxGpt::start(Model::new(clock.clone()));
+            let interrupted = Interrupted {
+                clock: clock.clone(),
+                at: Cell::new(Some(clock.peek() + us * 1_000)),
+                before,
+            };
+            let hz = gpt.calibrate(&interrupted, over).unwrap();
+            assert!(hz.abs_diff(3_000_000) <= 62, "{hz} Hz, {us} us, {before}");
+            paused += u32::from(interrupted.at.get().is_none());
+        }
+    }
+    // The last of them came after the calibration had ended.
+    assert!(paused > 180, "{paused}");
+}
