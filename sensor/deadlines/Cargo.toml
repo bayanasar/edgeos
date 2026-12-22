@@ -1,0 +1,10 @@
+[package]
+name = "sensor-deadlines"
+version = "0.1.0"
+description = "One deadline for each of several clients, behind one alarm"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sensor-core = { path = "../core" }

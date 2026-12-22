@@ -25,6 +25,7 @@ driver as a second client of the bus they have run in QEMU only
 | `drivers/mpu6050` (`sensor-mpu6050`) | InvenSense MPU-6050 accelerometer, gyroscope and temperature, I2C |
 | `imx-i2c` (`sensor-imx-i2c`) | The i.MX 8M I2C controller as an I2C master, polled or interrupt-driven, over a register-access trait |
 | `i2c-queue` (`sensor-i2c-queue`) | One I2C bus shared by several clients: a request slot for each, served round robin, with every message from a client checked |
+| `deadlines` (`sensor-deadlines`) | One deadline for each of several clients, behind one alarm |
 | `imx-gpt` (`sensor-imx-gpt`) | The i.MX 8M general-purpose timer as one-shot timeout sources, one per output compare, its rate measured against a clock |
 | `wire` (`sensor-wire`) | Samples and I2C requests as 64-bit message words, for IPC in registers |
 | `fake` (`sensor-fake`) | Fake clock, I2C bus with pluggable device models, 1-Wire bus, GPIO lines with scheduled edges |

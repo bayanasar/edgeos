@@ -21,6 +21,13 @@ name = "sensor-core"
 version = "0.1.0"
 
 [[package]]
+name = "sensor-deadlines"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+]
+
+[[package]]
 name = "sensor-dht"
 version = "0.1.0"
 dependencies = [
