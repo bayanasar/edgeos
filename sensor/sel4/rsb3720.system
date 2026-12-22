@@ -28,36 +28,39 @@
   server's loop it would be taken for the timer's. matrix has nothing to
   signal to a driver, so its end there has notify="false" too.
 
-  bmp280 and consumer each have a budget, at most 100 us in any 1000. One that
-  never blocks would otherwise keep every domain below it from running, and
-  take the servers' time as well, which is not charged to the domain that
-  calls.
+  Every domain has a budget, so many us in any 1000, and together they fit. One
+  that never blocks would otherwise keep every domain below it from running.
+  A server's budget also covers what one client can cost it by calling without
+  end, because a server's time is not charged to the domain that calls. The
+  numbers are FIRST VALUES, to be set once the costs are measured on the board.
+  common/src/budget.rs has the rule behind them, and the build fails if they
+  break it.
 -->
 <system>
     <memory_region name="i2c4_regs" size="0x1000" phys_addr="0x30a50000" />
     <memory_region name="gpt1_regs" size="0x1000" phys_addr="0x302d0000" />
 
-    <protection_domain name="timer" priority="254">
+    <protection_domain name="timer" priority="254" budget="210" period="1000">
         <program_image path="timer.elf" />
         <map mr="gpt1_regs" vaddr="0x2000000" perms="rw" cached="false" setvar_vaddr="gpt_regs" />
         <irq irq="87" id="0" />
     </protection_domain>
 
-    <protection_domain name="i2c_imx" priority="253">
+    <protection_domain name="i2c_imx" priority="253" budget="410" period="1000">
         <program_image path="i2c-imx.elf" />
         <map mr="i2c4_regs" vaddr="0x2000000" perms="rw" cached="false" setvar_vaddr="i2c_regs" />
         <irq irq="70" id="1" />
     </protection_domain>
 
-    <protection_domain name="matrix" priority="252">
+    <protection_domain name="matrix" priority="252" budget="140" period="1000">
         <program_image path="matrix.elf" />
     </protection_domain>
 
-    <protection_domain name="bmp280" priority="200" budget="100" period="1000">
+    <protection_domain name="bmp280" priority="200" budget="40" period="1000">
         <program_image path="bmp280.elf" />
     </protection_domain>
 
-    <protection_domain name="consumer" priority="100" budget="100" period="1000">
+    <protection_domain name="consumer" priority="100" budget="40" period="1000">
         <program_image path="consumer.elf" />
     </protection_domain>
 

@@ -97,14 +97,15 @@ may block for as long as their sensor or the next frame takes.
   the meantime. Each driver counts how its sleeps end: woken by the timer's
   signal at the end (`timer`), signals the counter clock overrules (`early`,
   after which it asks again), and sleeps spun to the end because the timer
-  could not help (`spun`). It prints them once, after 21, 22 or 23 samples, as
-  `bmp280: samples=... refused=... timer=... early=... spun=...`, and after 24
+  could not help (`spun`). It prints them once, after 27, 28 or 29 samples, as
+  `bmp280: samples=... refused=... timer=... early=... spun=...`, and after 30
   `bmp280` prints the counts of `i2c_imx` as
   `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`.
-  A line at 115200 baud takes milliseconds to print, and tens of them under a
-  budget, so the lines are few, short and never two for the same frame. For the
-  same reason `i2c_imx` hands its counts out and never prints in a call: every
-  client would wait for the line.
+  A line at 115200 baud takes milliseconds to print, and under a budget of 40
+  us in 1000 about 2 ms a character, so a line can cost its driver a frame.
+  The lines are few and short, come after the first 25 frames, and never two
+  for the same frame. For the same reason `i2c_imx` hands its counts out and
+  never prints in a call: every client would wait for the line.
 - `tmu` runs `sensor-imx-tmu` on the mapped page, with the same loop. It has
   no clock and no fuses, so the boot loader must leave the unit clocked and
   calibrated. It prints at start whether it is calibrated, and each sample has
@@ -124,22 +125,53 @@ may block for as long as their sensor or the next frame takes.
   a line for each slot, with one character a frame (`F` fresh, `S` stale, `-`
   missing, a digit refused, the last reason: 1 length, 2 sensor, 3 shape, 4
   time still to come, 5 order; `.` for no frame), the lowest and highest age
-  of the samples and the lowest and highest value of each channel, and
-  then `FRAMES_RESULT: frames=... gaps=... malformed=...`. A gap is a
-  frame that was not closed or not fetched. If no frame comes for 5 periods it
-  prints what it has and says so. Printing takes it several periods on the
+  of the samples and the lowest and highest value of each channel, and then
+  `FRAMES_RESULT: frames=... gaps=... malformed=... late=... us`. A gap is a
+  frame that was not closed or not fetched, and `late` is the longest time
+  from a frame's own time until it was here. If no frame comes for 5 periods
+  it prints what it has and says so. Printing takes it several periods on the
   board, and frames that close meanwhile are not counted as gaps. It calls no
   other domain, because a call to one that has stopped never returns: with a
   channel to `i2c_imx` it stopped with it.
-- Each driver and `consumer` may run for at most 100 us in any 1000 us
-  (`budget` and `period` in the system files). One that never blocks would
-  otherwise keep every domain below it from running. The servers' time on
-  their calls is the servers' own and is not charged to them, so a flood of
-  calls takes more than the budget; how much more is not measured yet.
+- Every domain has a budget in each period of 1000 us (`budget` and `period` in
+  the system files). See below.
 
 A sample is 128 bytes, 16 message words, and a frame of three slots 53 words.
 Both are copied, not lent: for buffers this small a copy costs less than
 granting and revoking a page.
+
+### Budgets
+
+One domain that never blocks would otherwise keep every domain below it from
+running. A server's time on a call is its own and not charged to the domain
+that calls, so a server's budget has to cover its own work and, on top, what a
+client can make it do. The rule is in `common/src/budget.rs`, and the build
+fails if a system file breaks it:
+
+- all budgets together fit the period, so each domain gets its own whatever
+  the others do;
+- each server's budget covers its own work at the busiest, one client that
+  does nothing but call it, and the 20 us that the kernel wants to see left of
+  a budget before it carries out a system call.
+
+| Domain | Own work | One client's flood | Reserve | Sum | Budget |
+|---|---|---|---|---|---|
+| `timer` | 17 calls and interrupts: 119 | 10 calls: 70 | 20 | 209 | 210 |
+| `i2c_imx` | 3 transfers of 3 bytes, one after the other: 313 | 70 | 20 | 403 | 410 |
+| `matrix` | 6 calls and signals: 42 | 70 | 20 | 132 | 140 |
+| the three drivers and `consumer` | | | | | 40 each |
+| together | | | | | 920 of 1000 |
+
+**These are first values.** They follow from what a call costs, taken as at
+least 4 us for the client and at most 7 us for the server. Those two figures
+are rounded up from instruction counts in QEMU and say nothing certain about
+the chip. They are constants in `budget.rs`, to be replaced by measurement.
+
+A budget that runs out has a price. Microkit 2.3.0 asks the kernel for no more
+than the two refills every budget has, so a domain that blocks often gets most
+of its budget back at once, a period after it began to use it, and pauses until
+then: a server for up to 860 us, a client for up to 960 us. A sample takes up
+to 5 ms longer for it in QEMU.
 
 ## Build
 
@@ -277,11 +309,11 @@ with every sleep of the drivers ended by the timer, none early.
 | Run | BMP280's slot | Age of its samples | PCF8591's slot | Age of its samples |
 |---|---|---|---|---|
 | nothing on the bus | missing in all | | not in this image | |
-| BMP280 alone | fresh in all | 52 to 54 ms | not in this image | |
-| both sensors | fresh in all | 52 to 54 ms | fresh in all | 60 ms |
-| PCF8591 missing | fresh in all | 42 to 44 ms | missing in all | |
-| all three, bytes that take 90 us | fresh in all | 44 to 52 ms | fresh in all | 57 ms |
-| `flood` in place of the PCF8591 driver | missing in the first, then fresh in 24 | 28 to 48 ms | refused in all | |
+| BMP280 alone | fresh in all | 51 to 54 ms | not in this image | |
+| both sensors | fresh in all | 51 to 54 ms | fresh in all | 59 ms |
+| PCF8591 missing | fresh in all | 41 to 44 ms | missing in all | |
+| all three, bytes that take 90 us | fresh in all | 39 to 51 ms | fresh in all | 55 to 56 ms |
+| `flood` in place of the PCF8591 driver | missing in the first, then fresh in 24 | 28 to 46 ms | refused in all | |
 
 Every sample in them has the values that the host tests compute from the same
 registers. A sample starts 60 ms before its frame, so the age says how long it
@@ -292,7 +324,7 @@ thermal unit's slot is fresh in all frames of the last two runs, 60 ms old,
 where stand-in registers fill it. In `matrix.img` itself, which QEMU gives no
 thermal unit, `tmu` says once `no sample: NotReady` and the other two slots
 are fresh in all. With bytes that take 90 us,
-`transfers=173 irq=905 expired=0`: 905 is the number of bytes on the bus, so
+`transfers=215 irq=1121 expired=0`: 1121 is the number of bytes on the bus, so
 the controller's interrupt ended the wait for each.
 
 ## Results on the board and in QEMU before there were frames

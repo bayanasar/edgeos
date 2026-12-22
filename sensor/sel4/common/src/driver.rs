@@ -19,10 +19,10 @@ use crate::{
 /// A driver prints twice, once each, how things went: after this many samples
 /// plus its sensor's ID its own pushes and sleeps, and three samples later,
 /// if it is asked to, the bus's counts. Printing is slow, and slower under a
-/// budget: at 115200 baud a budget of 100 us in 1000 is about a character a
-/// millisecond. So the lines are short enough to be out before the next sample
-/// starts, and no two drivers print for the same frame.
-const REPORT_AFTER: u32 = 20;
+/// budget: a character takes 87 us at 115200 baud, so a budget of 40 us in 1000
+/// allows one in about 2 ms, and a line can cost its driver a frame. It comes
+/// after the consumer's first report, and never two for the same frame.
+const REPORT_AFTER: u32 = 26;
 
 /// Puts `sample` in the slot of the driver that calls. The label of a refusal
 /// if it is not accepted.

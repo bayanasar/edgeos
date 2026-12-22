@@ -7,6 +7,7 @@
 
 #![no_std]
 
+mod budget;
 pub mod driver;
 pub mod fault;
 

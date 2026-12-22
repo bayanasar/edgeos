@@ -2,7 +2,8 @@
 //! The consumer of the matrix's frames. It fetches each one when the matrix's
 //! domain signals that it has closed, and after every 25 prints what was in
 //! them: for each slot one letter a frame, the ages of its samples, and the
-//! lowest and highest value of each channel.
+//! lowest and highest value of each channel. With the count of frames it prints
+//! how long after its time the latest of them got here.
 //!
 //! It asks the timer's domain to wake it if frames stay away, because the
 //! matrix's domain cannot say that it has stopped. It then prints what it has.
@@ -15,6 +16,7 @@
 mod faults;
 
 use core::fmt;
+use core::time::Duration;
 
 use pd_common::fault::{self, Fault};
 use pd_common::{
@@ -133,6 +135,7 @@ fn init() -> Never {
     loop {
         let mut seen = [const { Seen::NONE }; SLOTS];
         let (mut frames, mut gaps, mut malformed) = (0, 0, 0);
+        let mut late = Duration::ZERO;
         while frames < FRAMES {
             // Once they have stayed away, there is nothing to say until they
             // are back.
@@ -166,6 +169,7 @@ fn init() -> Never {
             }
             gaps += ahead - 1;
             last = Some(frame.number);
+            late = late.max(clock.now().saturating_duration_since(frame.time));
             for (slot, seen) in seen.iter_mut().enumerate() {
                 seen.add(frames, &frame, slot);
             }
@@ -182,7 +186,10 @@ fn init() -> Never {
         for (name, seen) in SLOT_NAMES.iter().zip(&seen) {
             seen.print(name);
         }
-        debug_println!("FRAMES_RESULT: frames={frames} gaps={gaps} malformed={malformed}");
+        debug_println!(
+            "FRAMES_RESULT: frames={frames} gaps={gaps} malformed={malformed} late={} us",
+            late.as_micros()
+        );
         if silent {
             debug_println!(
                 "FRAMES_STOPPED: none for {} ms",
