@@ -7,8 +7,8 @@ own, for the Advantech RSB-3720 (NXP i.MX 8M Plus).
 Status: interrupt-driven, with a timer domain for deadlines and for the BMP280's conversions; passes in QEMU's imx8mp-evk (`qemu.sh`). It sampled a BMP280 on the board before `i2c_imx` took transfers by submit, signal and collect; since then it has run in QEMU only, with one client and with two · Updated: 2026-12-22
 
 There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
-`sensor.img`. `two-sensors.system` adds a PCF8591 on the same bus, limits how
-much each driver may run, and makes `two-sensors.img`.
+`sensor.img`. `two-sensors.system` adds a PCF8591 on the same bus and makes
+`two-sensors.img`.
 
 ## The domains
 
@@ -94,8 +94,8 @@ much each driver may run, and makes `two-sensors.img`.
   may block on its signals without owing anyone an answer. No domain takes
   its samples yet. It prints the lowest and highest code of each input and
   `PCF8591_RESULT: samples=... nak=... timeout=... other=... of 30`.
-- In `two-sensors.system` each driver may run for at most 100 us in any
-  1000 us (`budget` and `period`). A driver that never blocks would otherwise
+- Each driver may run for at most 100 us in any 1000 us (`budget` and
+  `period` in the system files). A driver that never blocks would otherwise
   keep every domain below it from running. The servers' time on a driver's
   calls is their own and is not charged to it, so a flood of calls takes more
   than the driver's budget; how much more is not measured yet.
