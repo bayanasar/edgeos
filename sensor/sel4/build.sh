@@ -38,7 +38,7 @@ container=(docker run --rm --user "$(id -u):$(id -g)"
     --mount "type=bind,src=$docker_work,dst=/work"
     -e HOME=/work/home -e RUSTUP_HOME=/work/toolchains/rustup -e CARGO_HOME=/work/toolchains/cargo
     -e PATH=/work/toolchains/cargo/bin:/usr/local/bin:/usr/bin:/bin
-    -e RUSTUP_TOOLCHAIN=$toolchain -e "BUILD_JOBS=${BUILD_JOBS:-4}")
+    -e RUSTUP_TOOLCHAIN=$toolchain -e "CARGO_BUILD_JOBS=${BUILD_JOBS:-4}")
 
 fetch() { # url rev dir
     if [[ ! -d $work/$3/.git ]]; then
