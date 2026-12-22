@@ -1,7 +1,7 @@
 [package]
 name = "pd-common"
 version = "0.1.0"
-description = "What the sensor protection domains share: channels, labels, the counter clock, the I2C and timer clients, the endpoint wait"
+description = "What the sensor protection domains share: channels, labels, the clocks, the I2C and timer clients, the endpoint wait"
 edition.workspace = true
 license.workspace = true
 

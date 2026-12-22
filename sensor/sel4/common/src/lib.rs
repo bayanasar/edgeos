@@ -2,11 +2,13 @@
 //! What the sensor protection domains share: channel numbers and labels from
 //! `rsb3720.system`, the generic timer as a clock, an I2C client that submits
 //! transfers to the controller's domain, a timeout client that calls the
-//! timer's, and a wait for the domain's own signals.
+//! timer's and a clock that sleeps with it, and a wait for the domain's own
+//! signals.
 
 #![no_std]
 
 use core::arch::asm;
+use core::cell::Cell;
 
 use sel4_microkit::{Channel, MessageInfo, with_msg_regs, with_msg_regs_mut};
 use sensor_bmp280::Error;
@@ -223,6 +225,73 @@ impl TimerClient {
 
     pub fn cancel(&self) {
         self.channel.pp_call(MessageInfo::new(OP_TIMEOUT_CANCEL, 0));
+    }
+}
+
+/// [`CounterClock`] with sleeps that block instead of spinning, so lower
+/// priorities run in the meantime. A sleep asks the timer's domain for a
+/// signal at its end and blocks with [`wait_input`], so it is sound only
+/// where that is.
+pub struct TimerClock {
+    clock: CounterClock,
+    timer: TimerClient,
+    sleeps: Cell<Sleeps>,
+}
+
+/// How each sleep ended, so a run shows which path it took. A sleep whose
+/// end has already passed when it starts is not counted.
+#[derive(Default, Clone, Copy)]
+pub struct Sleeps {
+    /// Woken by the timer's signal at or after its end, by the counter
+    /// clock.
+    pub timer: u32,
+    /// Woken by the timer's signal before its end, by the counter clock. The
+    /// clock overrules it, and the sleep asks again.
+    pub early: u32,
+    /// Spun to the end, because the timer could not help: its clock had
+    /// passed the end, or it does not count.
+    pub spun: u32,
+}
+
+impl TimerClock {
+    pub fn new(timer: TimerClient) -> Self {
+        TimerClock {
+            clock: CounterClock::new(),
+            timer,
+            sleeps: Cell::new(Sleeps::default()),
+        }
+    }
+
+    /// How the sleeps so far have ended.
+    pub fn sleeps(&self) -> Sleeps {
+        self.sleeps.get()
+    }
+}
+
+impl Clock for TimerClock {
+    fn now(&self) -> Instant {
+        self.clock.now()
+    }
+
+    fn sleep_until(&self, t: Instant) {
+        if self.clock.now() >= t {
+            return;
+        }
+        let mut s = self.sleeps.get();
+        loop {
+            if self.timer.set(t) != Timeout::Armed {
+                self.clock.sleep_until(t);
+                s.spun += 1;
+                break;
+            }
+            while wait_input() & (1 << self.timer.channel().index()) == 0 {}
+            if self.clock.now() >= t {
+                s.timer += 1;
+                break;
+            }
+            s.early += 1;
+        }
+        self.sleeps.set(s);
     }
 }
 
