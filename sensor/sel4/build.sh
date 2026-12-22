@@ -88,8 +88,11 @@ image)
             SEL4_INCLUDE_DIRS=$sdk/board/$board/$config/include \
                 cargo build --release --locked --target-dir /work/target --artifact-dir \$dir \"\$@\"
         }
-        domains /work/out
+        domains /work/out --workspace --exclude pd-flood
         domains /work/out/qemu-only -p pd-i2c-imx --features byte-time
+        # In the PCF8591 driver's place, in the system file that ships.
+        domains /work/out/qemu-only/flood -p pd-flood
+        mv /work/out/qemu-only/flood/flood.elf /work/out/qemu-only/flood/pcf8591.elf
         # pd-common waits on the input endpoint by slot number, which neither
         # the SDK nor sel4-microkit exports: confirm each still uses slot 1.
         # A text match, so a rename upstream stops the build too. Once either
@@ -115,6 +118,8 @@ image)
         pack rsb3720.system sensor /work/out
         pack two-sensors.system two-sensors /work/out
         pack two-sensors.system qemu-only/two-sensors /work/out/qemu-only /work/out
+        pack two-sensors.system qemu-only/flood \
+            /work/out/qemu-only/flood /work/out/qemu-only /work/out
     "
     echo "Images: $work/out/sensor.img $work/out/two-sensors.img"
     ;;

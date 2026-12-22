@@ -39,7 +39,7 @@ source "$script_dir/../../kernel_architecture/sel4/pins.sh"
 [[ $# -eq 1 ]] || { echo "usage: $0 WORK" >&2; exit 2; }
 work=$(cd -- "$1" && pwd)
 docker_work=${DOCKER_WORKSPACE:-$work}
-for image_file in sensor.img two-sensors.img qemu-only/two-sensors.img; do
+for image_file in sensor.img two-sensors.img qemu-only/{two-sensors,flood}.img; do
     [[ -f $work/out/$image_file ]] || {
         echo "No $work/out/$image_file: run build.sh image first" >&2
         exit 1
@@ -70,17 +70,19 @@ codes[1:5] = bytes([0, 64, 128, 255])  # AIN0 to AIN3
 open("pcf8591-codes.bin", "wb").write(codes * 2)
 PY
     # Each run ends when every summary it prints is there to its last figure.
+    # The limit is for one that never prints them. It is long because a run is
+    # some 10^8 emulated instructions, whatever else the host is doing.
     run() { # image summaries log qemu-option...
         img=$1 summaries=$2 log=$3; shift 3
         : > "$log"
-        timeout 60 qemu-system-aarch64 -M imx8mp-evk -m 6G -display none -monitor none \
+        timeout 300 qemu-system-aarch64 -M imx8mp-evk -m 6G -display none -monitor none \
             -icount shift=1,sleep=off -serial null -serial null -serial stdio \
             -kernel gic-shim.uimg -dtb memory.dtb \
             -device loader,file=/work/out/$img,addr=0x41000000,force-raw=on "$@" \
             >> "$log" 2>&1 &
         qemu=$!
         while kill -0 $qemu 2>/dev/null && [ $summaries -gt \
-            "$(grep -acE "SENSOR_RESULT: .* of 5|PCF8591_RESULT: .* of 30" "$log")" ]; do
+            "$(grep -acE "(SENSOR|PCF8591|FLOOD)_RESULT: .* (of 5|of 30|in 250 ms)" "$log")" ]; do
             sleep 0.2
         done
         { kill $qemu && wait $qemu; } 2>/dev/null || true
@@ -96,6 +98,7 @@ PY
     run two-sensors.img 2 two-adc-missing.log $bmp280 &
     wait
     run qemu-only/two-sensors.img 2 two-byte-time.log $bmp280 $pcf8591 &
+    run qemu-only/flood.img 2 flood.log $bmp280 &
     wait
 '
 
@@ -159,4 +162,10 @@ check two-byte-time.log 'I2C_WAITS: transfers=140 irq=721 expired=0 ' \
     'both sensors, bytes that take 90 us: the controller'"'"'s interrupt ended the wait for every byte'
 check two-byte-time.log 'I2C_WAITS: .* polled=0 answered=[1-9]' \
     'both sensors, bytes that take 90 us: calls were answered during transfers'
+check flood.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
+    'the other client flooding: still 5 samples of the BMP280'
+check flood.log 'request 4: seq 4 pressure 100526390e-3 Pa temperature 3106e-2 C' \
+    'the other client flooding: its writes to the BMP280 did not reach it'
+check flood.log 'FLOOD_RESULT: calls=[1-9][0-9]\{3,\} transfers=[1-9][0-9]\+ wrong=0 ' \
+    'the other client flooding: over 1000 calls, each answered as promised'
 exit $status

@@ -1,0 +1,18 @@
+[package]
+name = "pd-flood"
+version = "0.1.0"
+description = "For QEMU only: a client that misuses the I2C and timer domains as hard as it can"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "flood"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+pd-common.workspace = true
+sel4-microkit.workspace = true
+sensor-core.workspace = true
+sensor-wire.workspace = true

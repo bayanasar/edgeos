@@ -7,8 +7,8 @@ own, for the Advantech RSB-3720 (NXP i.MX 8M Plus).
 Status: interrupt-driven, with a timer domain for deadlines and for the BMP280's conversions; passes in QEMU's imx8mp-evk (`qemu.sh`). It sampled a BMP280 on the board before `i2c_imx` took transfers by submit, signal and collect; since then it has run in QEMU only, with one client and with two · Updated: 2026-12-22
 
 There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
-`sensor.img`. `two-sensors.system` adds a PCF8591 on the same bus and makes
-`two-sensors.img`; everything else in it is the same.
+`sensor.img`. `two-sensors.system` adds a PCF8591 on the same bus, limits how
+much each driver may run, and makes `two-sensors.img`.
 
 ## The domains
 
@@ -94,6 +94,11 @@ There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
   may block on its signals without owing anyone an answer. No domain takes
   its samples yet. It prints the lowest and highest code of each input and
   `PCF8591_RESULT: samples=... nak=... timeout=... other=... of 30`.
+- In `two-sensors.system` each driver may run for at most 100 us in any
+  1000 us (`budget` and `period`). A driver that never blocks would otherwise
+  keep every domain below it from running. The servers' time on a driver's
+  calls is their own and is not charged to it, so a flood of calls takes more
+  than the driver's budget; how much more is not measured yet.
 - `consumer` asks for 5 samples, 100 ms apart, and prints each with how
   long it took. It spins between them: at the lowest priority it keeps no
   one else waiting. Then it asks `bmp280` for the counts. `bmp280` prints its
@@ -157,7 +162,10 @@ For what needs a transfer to last, `build.sh image` also makes images for QEMU
 alone, in `out/qemu-only`. Their `i2c_imx` has the feature `byte-time`: it
 does not look at a byte's completion until 90 us have passed, and then lets
 the controller's interrupt, still raised, wake it as on the board. A fifth run
-puts both sensors on such an image.
+puts both sensors on such an image. A sixth has `flood` in the PCF8591
+driver's place, with that driver's channels, priority and budget: a client
+that always has a hanging transfer waiting or on the bus, and calls both
+servers as fast as its budget allows, with requests good and bad.
 
 ## Run on the RSB-3720
 
@@ -255,6 +263,12 @@ With bytes that take 90 us, both sensors again give all their samples:
 `transfers=140 irq=721 expired=0`. 721 is the number of bytes on the bus,
 so the controller's interrupt ended the wait for each. 16 calls came during a
 transfer of the other client and were answered then.
+
+With `flood` in place of the PCF8591 driver, the BMP280's 5 samples still
+arrive, with the right values. After the first, each takes about 13 ms, where
+it takes at most 8 ms beside the PCF8591 driver, because its transfers wait
+for ones that hang for 10 ms. In its first 250 ms `flood` makes 5208 calls and
+submits 24 such transfers, and every call gets the answer it should.
 
 ## Result in QEMU, with the BMP280 domain's sleeps on the timer (2026-11-08)
 

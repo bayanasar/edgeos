@@ -5,7 +5,7 @@
 # worth testing lives in the portable crates.
 [workspace]
 resolver = "3"
-members = ["common", "timer", "i2c-imx", "bmp280", "consumer", "pcf8591"]
+members = ["common", "timer", "i2c-imx", "bmp280", "consumer", "pcf8591", "flood"]
 
 [workspace.package]
 edition = "2024"
