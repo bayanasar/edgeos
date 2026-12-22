@@ -77,7 +77,9 @@ image)
         exit 1
     }
     rm -rf -- "$work/src" && mkdir -p -- "$work/src" "$work/out"
-    tar -C "$(dirname -- "$sensor_dir")" --exclude=target -cf - sensor | tar -C "$work/src" -xf -
+    # -m: staged files are new, whatever their age. Cargo goes by time alone, so
+    # after a change was undone it would keep the binary that still has it.
+    tar -C "$(dirname -- "$sensor_dir")" --exclude=target -cf - sensor | tar -C "$work/src" -xmf -
     "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "
         SEL4_INCLUDE_DIRS=$sdk/board/$board/$config/include \
             cargo build --release --locked --target-dir /work/target --artifact-dir /work/out
