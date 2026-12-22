@@ -310,6 +310,17 @@ mod tests {
         assert_eq!(b.signals, [(0, 100)]);
     }
 
+    #[test]
+    fn the_alarm_is_cleared_when_the_last_deadline_is_cancelled() {
+        let mut b = Bench::<2>::new(0, FAR);
+        assert!(b.set(0, 10));
+        assert!(b.set(1, 20));
+        b.cancel(0);
+        assert_eq!(b.alarm.rings, Some(20));
+        b.cancel(1);
+        assert_eq!(b.alarm.rings, None);
+    }
+
     /// The time can pass a deadline between the first look at the clock and
     /// the alarm being set. The caller was told that a signal comes.
     #[test]
