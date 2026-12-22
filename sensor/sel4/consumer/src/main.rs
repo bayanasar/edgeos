@@ -3,7 +3,7 @@
 //! domain signals that it has closed, and after every 25 prints what was in
 //! them: for each slot one letter a frame, the ages of its samples, and the
 //! lowest and highest value of each channel. With the count of frames it prints
-//! how long after its time the latest of them got here.
+//! how long after its time the latest of those that it waited for got here.
 //!
 //! It asks the timer's domain to wake it if frames stay away, because the
 //! matrix's domain cannot say that it has stopped. It then prints what it has.
@@ -169,8 +169,11 @@ fn init() -> Never {
                 continue;
             }
             gaps += ahead - 1;
+            // The first after a report closed while that was printed.
+            if last.is_some() {
+                late = late.max(clock.now().saturating_duration_since(frame.time));
+            }
             last = Some(frame.number);
-            late = late.max(clock.now().saturating_duration_since(frame.time));
             for (slot, seen) in seen.iter_mut().enumerate() {
                 seen.add(frames, &frame, slot);
             }

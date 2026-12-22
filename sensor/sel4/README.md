@@ -130,9 +130,9 @@ may block for as long as their sensor or the next frame takes.
   frame that was not closed or not fetched, and `late` is the longest time
   from a frame's own time until it was here. If no frame comes for 5 periods
   it prints what it has and says so. Printing takes it several periods on the
-  board, and frames that close meanwhile are not counted as gaps. It calls no
-  other domain, because a call to one that has stopped never returns: with a
-  channel to `i2c_imx` it stopped with it.
+  board, and frames that close meanwhile count neither as gaps nor as late. It
+  calls no other domain, because a call to one that has stopped never returns:
+  with a channel to `i2c_imx` it stopped with it.
 - Every domain has a budget in each period of 1000 us (`budget` and `period` in
   the system files). See below.
 
