@@ -435,6 +435,8 @@ samples, and none left out. `consumer` had each frame at most 39 us after its
 time. The bus counts are those of QEMU, `transfers=355 irq=1841 expired=0`: the
 interrupt ended the wait for each byte. The BMP280 read 22.9 C in the room, and
 the thermal unit 34 to 36 C where the board's Linux had read 34 to 35 before.
+`two-sensors.img` and `sensor.img` ran once each, for 150 frames, with the same result
+for the drivers in them.
 
 Over 1000 frames, with a `consumer` that only measures (`build.sh meter`), a
 frame was there 25.1 us after its time at the least, 25.6 in the median, 26.5 for
