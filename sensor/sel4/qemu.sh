@@ -199,16 +199,33 @@ check_faults() {
     for name in tmu-stops tmu-spins; do
         frames $name.log $name "$fresh, $air" "$fresh, $volts" "$ends, $chip"
     done
+    # For a second one client, or several, does nothing but call every server it
+    # can. Whoever does not is not disturbed, no frame is late, and the others'
+    # slots are back as soon as it is over. The last push before it is good, but
+    # refusals follow it before its frame closes.
+    floods='F\{9\}5\{11\}F\{5\} age [345]....\.\.[345].... us'
+    frames bmp280-floods.log bmp280-floods "$floods, $air" "$fresh, $volts" "$fresh, $chip"
+    frames pcf8591-floods.log pcf8591-floods "$fresh, $air" "$floods, $volts" "$fresh, $chip"
+    frames tmu-floods.log tmu-floods "$fresh, $air" "$fresh, $volts" "$floods, $chip"
+    frames consumer-floods.log consumer-floods "$fresh, $air" "$fresh, $volts" "$fresh, $chip"
+    frames two-flood.log two-flood "$fresh, $air" "$floods, $volts" "$floods, $chip"
+    frames two-on-bus-flood.log two-on-bus-flood "$floods, $air" "$floods, $volts" "$fresh, $chip"
+    for name in three-flood all-flood; do
+        frames $name.log $name "$floods, $air" "$floods, $volts" "$floods, $chip"
+    done
+
     # Good, then 9 lies, each refused for its reason, in a circle.
     frames pcf8591-lies.log pcf8591-lies "$fresh, $air" \
         "F112233455F112233455F1122 age .* us$(printf ', 1650..1650 e-3 V%.0s' 1 2 3 4)" "$fresh, $chip"
     check pcf8591-lies.log 'LIAR_RESULT: pushes=25 wrong=0' \
         'pcf8591-lies: each push got the answer it should'
 
-    # The bus's domain stops, or a chip holds the bus low from some point on.
+    # The bus's domain stops or spins, or a chip holds the bus low from some point on.
     # What is not on it goes on.
-    frames i2c-stops.log i2c-stops 'F\{7\}S\{4\}-\{14\} age .* us' \
-        'F\{7\}S\{4\}-\{14\} age .* us' "$fresh, $chip"
+    for name in i2c-stops i2c-spins; do
+        frames $name.log $name 'F\{7\}S\{4\}-\{14\} age .* us' \
+            'F\{7\}S\{4\}-\{14\} age .* us' "$fresh, $chip"
+    done
     frames i2c-stuck.log i2c-stuck 'F\{9\}S\{4\}-\{12\} age .* us' "$ends" "$fresh, $chip"
 
     # The controller's interrupt line stays up. The bus does without it.
@@ -216,17 +233,24 @@ check_faults() {
 
     # Everything rests on timer: silence, and nothing worse.
     check timer-stops.log 'faulting PD: timer' 'timer-stops: the timer domain has stopped'
-    absent timer-stops.log 'FRAMES\|I2C_WAITS\|samples=' 'timer-stops: nothing is printed any more'
+    absent timer-spins.log 'faulting PD' 'timer-spins: no domain has stopped'
+    for name in timer-stops timer-spins; do
+        absent $name.log 'FRAMES\|I2C_WAITS\|samples=' "$name: nothing is printed any more"
+    done
 
     # Without matrix there are no frames, and the consumer notices.
-    slots matrix-stops.log matrix-stops 'F\{9\}\.\{16\} age .* us' \
-        'F\{9\}\.\{16\} age .* us' 'F\{9\}\.\{16\} age .* us'
-    check matrix-stops.log 'FRAMES_STOPPED: none for 500 ms' 'matrix-stops: the consumer says so'
+    for name in matrix-stops matrix-spins; do
+        slots $name.log $name 'F\{9\}\.\{16\} age .* us' \
+            'F\{9\}\.\{16\} age .* us' 'F\{9\}\.\{16\} age .* us'
+        check $name.log 'FRAMES_STOPPED: none for 500 ms' "$name: the consumer says so"
+    done
 
     # Nobody waits for the consumer.
     check consumer-stops.log 'faulting PD: consumer' 'consumer-stops: the consumer has stopped'
-    for name in bmp280 pcf8591 tmu; do
-        goes_on consumer-stops.log consumer-stops $name
+    for name in consumer-stops consumer-spins; do
+        for driver in bmp280 pcf8591 tmu; do
+            goes_on $name.log $name $driver
+        done
     done
     slots consumer-sleeps.log consumer-sleeps "$fresh, $air" "$fresh, $volts" "$fresh, $chip"
     check consumer-sleeps.log 'FRAMES_RESULT: frames=25 gaps=10 malformed=0' \

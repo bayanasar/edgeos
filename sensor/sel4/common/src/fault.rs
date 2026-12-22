@@ -3,6 +3,15 @@
 //! board: a domain does its work for a while and then goes wrong. With the
 //! feature `fault` off, as in every image that ships, [`event`] is nothing.
 
+use core::time::Duration;
+
+use sel4_microkit::MessageInfo;
+use sensor_core::bus::Clock;
+use sensor_matrix::MATRIX_PUSH;
+use sensor_wire::{I2C_SUBMIT, SAMPLE_WORDS};
+
+use crate::{DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER, TimerClient};
+
 /// What a domain does wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -15,12 +24,39 @@ pub enum Fault {
     Leave = 3,
     /// The consumer: fetches nothing for a second, once.
     Sleep = 4,
-    /// The consumer: never blocks again, and calls every server it can.
+    /// A driver or the consumer: for a second never blocks, and calls every
+    /// server it can as fast as they answer. Then it goes on as before.
     Flood = 5,
     /// The controller's domain: the bus never reads busy again.
     Stuck = 6,
     /// The controller's domain: its interrupt line never goes down again.
     Line = 7,
+}
+
+/// How long a [`Fault::Flood`] lasts.
+pub const FLOOD: Duration = Duration::from_secs(1);
+
+/// What a driver does in a [`Fault::Flood`]: to each server the call that costs
+/// it most, by the count of instructions in QEMU. `bus` says whether it has a
+/// channel to the I2C controller's domain.
+pub fn flood(clock: &impl Clock, bus: bool) {
+    /// The most words the kernel copies.
+    const LONGEST: usize = 120;
+    let Some(end) = clock.now().checked_add(FLOOD) else {
+        return;
+    };
+    while clock.now() < end {
+        if bus {
+            DRIVER_TO_I2C.pp_call(MessageInfo::new(I2C_SUBMIT, LONGEST));
+        }
+        // The registers still hold the driver's last sample, so this is refused
+        // for its sequence number.
+        DRIVER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_PUSH, SAMPLE_WORDS));
+        // Ahead by so little that the timer keeps interrupting.
+        if let Some(t) = clock.now().checked_add(Duration::from_micros(5)) {
+            TimerClient::new(DRIVER_TO_TIMER).set(t);
+        }
+    }
 }
 
 /// Counts one event at which any of `possible` can begin. Returns the planned

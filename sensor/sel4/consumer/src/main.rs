@@ -18,7 +18,7 @@ mod faults;
 use core::fmt;
 use core::time::Duration;
 
-use pd_common::fault::{self, Fault};
+use pd_common::fault::{self, FLOOD, Fault};
 use pd_common::{
     CONSUMER_TO_MATRIX, CONSUMER_TO_TIMER, CounterClock, SLOT_NAMES, SLOTS, TimerClient, wait_input,
 };
@@ -131,7 +131,8 @@ fn init() -> Never {
     let timer = TimerClient::new(CONSUMER_TO_TIMER);
     // The number of the last frame, and whether its followers stay away.
     let (mut last, mut silent) = (None, false);
-    let (mut slept, mut flooding) = (false, false);
+    // A planned fault has begun, and the end of a flood.
+    let (mut begun, mut flood) = (false, None);
     loop {
         let mut seen = [const { Seen::NONE }; SLOTS];
         let (mut frames, mut gaps, mut malformed) = (0, 0, 0);
@@ -143,7 +144,7 @@ fn init() -> Never {
             if let Some(t) = limit.filter(|_| !silent) {
                 timer.set(t);
             }
-            let signals = if flooding {
+            let signals = if flood.is_some_and(|end| clock.now() < end) {
                 faults::flood(&clock, &timer, last);
                 1 << CONSUMER_TO_MATRIX.index()
             } else {
@@ -175,11 +176,14 @@ fn init() -> Never {
             }
             frames += 1;
             match fault::event(&[Fault::Stop, Fault::Spin, Fault::Sleep, Fault::Flood]) {
-                Some(Fault::Sleep) if !slept => {
-                    slept = true;
+                Some(Fault::Sleep) if !begun => {
+                    begun = true;
                     faults::sleep();
                 }
-                Some(Fault::Flood) => flooding = true,
+                Some(Fault::Flood) if !begun => {
+                    begun = true;
+                    flood = clock.now().checked_add(FLOOD);
+                }
                 _ => {}
             }
         }

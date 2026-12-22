@@ -26,6 +26,7 @@ fn init() -> Never {
     let driver = Driver {
         name: "pcf8591",
         sensor_id: PCF8591_ID,
+        on_bus: true,
         bus_counts: false,
     };
     driver.run(|clock| adc.read(clock))

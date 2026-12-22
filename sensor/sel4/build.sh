@@ -145,7 +145,7 @@ faults)
         exit 1
     }
     stage
-    # The domain that goes wrong is built with the feature fault. All others in
+    # A domain that goes wrong is built with the feature fault. All others in
     # its image are those of out/qemu-only/matrix.img.
     "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers"'
         out=/work/out/faults
@@ -161,15 +161,20 @@ faults)
             python3 -c "import struct, sys
 sys.stdout.buffer.write(struct.pack(\"<2I\", $n, $2))"
         }
-        grep "^[^#]" qemu/faults.txt | while read -r name domain fault event; do
+        grep "^[^#]" qemu/faults.txt | while read -r name faults; do
             mkdir $out/$name
-            if [ $fault = liar ]; then
-                cp $out/programs/liar.elf $out/$name/$domain.elf
-            else
+            set -- $faults
+            while [ $# -gt 0 ]; do
+                domain=$1 fault=$2 event=$3
+                shift 3
+                if [ $fault = liar ]; then
+                    cp $out/programs/liar.elf $out/$name/$domain.elf
+                    continue
+                fi
                 plan $fault $event > $out/$name/plan
                 aarch64-linux-gnu-objcopy --update-section .fault=$out/$name/plan \
                     $out/programs/$domain.elf $out/$name/$domain.elf
-            fi
+            done
             pack matrix.system faults/$name $out/$name /work/out/qemu-only /work/out
         done
     '

@@ -1,4 +1,5 @@
-# The images of build.sh faults: matrix.system with one domain that goes wrong.
+# The images of build.sh faults: matrix.system with one domain that goes wrong,
+# or several, with three words for each.
 # The fault is one of common/src/fault.rs, and begins at the event given: a
 # driver's sample, a transfer that a driver submits (leave), a wait for a byte
 # on the bus or a time the driver clears its flag (i2c_imx), a frame closed (matrix) or fetched (consumer), a call
@@ -11,10 +12,22 @@ pcf8591-leaves     pcf8591  leave  41
 pcf8591-lies       pcf8591  liar   -
 tmu-stops          tmu      stop   10
 tmu-spins          tmu      spin   10
+bmp280-floods      bmp280   flood  10
+pcf8591-floods     pcf8591  flood  10
+tmu-floods         tmu      flood  10
+two-flood          pcf8591  flood  10  tmu      flood  10
+two-on-bus-flood   bmp280   flood  10  pcf8591  flood  10
+three-flood        bmp280   flood  10  pcf8591  flood  10  tmu      flood  10
+all-flood          bmp280   flood  10  pcf8591  flood  10  tmu      flood  10  consumer flood  10
 i2c-stops          i2c-imx  stop   311
+i2c-spins          i2c-imx  spin   311
 i2c-stuck          i2c-imx  stuck  1000
 i2c-line           i2c-imx  line   400
 timer-stops        timer    stop   1000
+timer-spins        timer    spin   1000
 matrix-stops       matrix   stop   10
+matrix-spins       matrix   spin   10
 consumer-stops     consumer stop   10
+consumer-spins     consumer spin   10
+consumer-floods    consumer flood  10
 consumer-sleeps    consumer sleep  10

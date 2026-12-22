@@ -235,31 +235,48 @@ bash build.sh faults /tmp/sensor-work  # after build.sh image
 bash qemu.sh /tmp/sensor-work faults
 ```
 
-Each image of `qemu/faults.txt` is `matrix.system` with one domain that works
-for a while and then goes wrong. It is that domain's own program with a fault
-put in (`fault.rs` in `common`, a feature that no other image is built with),
-or, for a driver that lies, a program in its place. The others are as in the
-images above, and so are the budgets and channels, so what contains the fault
-is what would contain it in use. 25 frames then read:
+Each image of `qemu/faults.txt` is `matrix.system` with one domain, or several,
+that work for a while and then go wrong. It is that domain's own program with
+a fault put in (`fault.rs` in `common`, a feature that no other image is built
+with), or, for a driver that lies, a program in its place. The others are as
+in the images above, and so are the budgets and channels, so what contains the
+fault is what would contain it in use. 25 frames then read:
 
 | Image | What goes wrong | BMP280 | PCF8591 | Thermal unit |
 |---|---|---|---|---|
 | `bmp280-stops`, `bmp280-spins` | after 10 samples the driver crashes, or never blocks again | 10 fresh, 4 stale, 11 missing | fresh | fresh |
 | `pcf8591-leaves` | the driver crashes with a transfer under way | fresh | 10 fresh, 4 stale, 11 missing | fresh |
 | `tmu-stops`, `tmu-spins` | as for `bmp280` | fresh | fresh | 10 fresh, 4 stale, 11 missing |
+| `bmp280-floods` | for 1 s after 10 samples it only calls every server it can | 9 fresh, 11 refused, 5 fresh | fresh | fresh |
+| `pcf8591-floods` | as for `bmp280` | fresh | 9 fresh, 11 refused, 5 fresh | fresh |
+| `tmu-floods` | as for `bmp280` | fresh | fresh | 9 fresh, 11 refused, 5 fresh |
+| `two-flood` | `pcf8591` and `tmu` at once | fresh | 9 fresh, 11 refused, 5 fresh | the same |
+| `two-on-bus-flood` | `bmp280` and `pcf8591` at once | 9 fresh, 11 refused, 5 fresh | the same | fresh |
+| `three-flood`, `all-flood` | all drivers at once, then with `consumer` | 9 fresh, 11 refused, 5 fresh | the same | the same |
+| `consumer-floods` | as the drivers | fresh | fresh | fresh |
 | `pcf8591-lies` | 9 of 10 samples are wrong in length, identity, form or time | fresh | 1 fresh, then 9 refused, each for its reason | fresh |
-| `i2c-stops` | the domain crashes with a byte on the bus | 7 fresh, 4 stale, 14 missing | the same | fresh |
+| `i2c-stops`, `i2c-spins` | the domain crashes, or never blocks again, with a byte on the bus | 7 fresh, 4 stale, 14 missing | the same | fresh |
 | `i2c-stuck` | the bus never turns busy again, as if a chip held it | 9 fresh, 4 stale, 12 missing | 10 fresh, 4 stale, 11 missing | fresh |
 | `i2c-line` | the controller's interrupt line stays up from some byte on | fresh | fresh | fresh |
-| `matrix-stops` | the domain crashes as the 10th frame closes | 9 fresh | 9 fresh | 9 fresh |
+| `matrix-stops`, `matrix-spins` | the domain crashes, or never blocks again, as the 10th frame closes | 9 fresh | 9 fresh | 9 fresh |
 | `consumer-sleeps` | it fetches nothing for 1 s | fresh in all it fetched | fresh | fresh |
 
-No frame is left out, but for the last two images. In `matrix-stops` there are
-no more after the ninth, and `consumer` says so 500 ms later. In
-`consumer-sleeps` the numbers show 10 that closed while it slept: `matrix`
-keeps only the newest. When `consumer` crashes (`consumer-stops`), the drivers
-go on and their pushes are taken. When `timer` does (`timer-stops`), nothing is
-printed any more: every wait in the system ends by it.
+Without `matrix` there are no more frames after the ninth, and `consumer` says
+so 500 ms later. In `consumer-sleeps` the numbers show 10 that closed while it
+slept: `matrix` keeps only the newest. In every other image of the table no
+frame is left out, and each reaches `consumer` within 0.2 ms of its time, but
+for the two in which `consumer` floods too: 0.9 ms alone, 2.0 ms with all
+three drivers.
+
+When `consumer` crashes or never blocks again (`consumer-stops`,
+`consumer-spins`), the drivers go on and their pushes are taken. When `timer`
+does (`timer-stops`, `timer-spins`), nothing is printed any more: every wait in
+the system ends by it.
+
+The budgets promise that whatever any one client does, the others' slots stay
+fresh. For two or more at once they promise only that each domain gets its own
+budget: a server may then run out and pause, and samples come later. In QEMU
+that did not happen, but its time is not the board's.
 
 ## Run on the RSB-3720
 

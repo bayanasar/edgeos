@@ -41,6 +41,8 @@ pub fn push(matrix: Channel, sample: &Sample) -> Result<(), u64> {
 pub struct Driver {
     pub name: &'static str,
     pub sensor_id: u32,
+    /// Whether it has a channel to the I2C controller's domain.
+    pub on_bus: bool,
     /// Whether it prints the counts of the I2C controller's domain. One driver
     /// is enough.
     pub bus_counts: bool,
@@ -52,7 +54,7 @@ impl Driver {
     pub fn run<E: Debug>(self, mut read: impl FnMut(&TimerClock) -> Result<Sample, E>) -> Never {
         let clock = TimerClock::new(TimerClient::new(DRIVER_TO_TIMER));
         let (mut failing, mut refused) = (false, 0u32);
-        let mut n = 0u32;
+        let (mut n, mut flooded) = (0u32, false);
         loop {
             clock.sleep_until(next_start(clock.now()));
             match read(&clock) {
@@ -69,7 +71,10 @@ impl Driver {
                     failing = true;
                 }
             }
-            fault::event(&[Fault::Stop, Fault::Spin]);
+            if fault::event(&[Fault::Stop, Fault::Spin, Fault::Flood]).is_some() && !flooded {
+                flooded = true;
+                fault::flood(&clock, self.on_bus);
+            }
             n = n.saturating_add(1);
             self.report(n, refused, &clock);
         }
