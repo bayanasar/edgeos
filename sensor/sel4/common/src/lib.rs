@@ -49,6 +49,11 @@ pub const PCF8591_TO_I2C: Channel = Channel::new(0);
 /// In the PCF8591 domain: its channel to the timer's domain.
 pub const PCF8591_TO_TIMER: Channel = Channel::new(1);
 
+/// The BMP280's address on the bus, with its SDO pin low.
+pub const BMP280_ADDR: u8 = 0x76;
+/// The PCF8591's, with its pins A0 to A2 low.
+pub const PCF8591_ADDR: u8 = 0x48;
+
 /// Label of a request for one sample; the reply's label is
 /// [`sample_status`].
 pub const OP_READ_SAMPLE: u64 = 1;

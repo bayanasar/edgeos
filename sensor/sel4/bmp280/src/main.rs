@@ -8,14 +8,14 @@
 #![no_main]
 
 use pd_common::{
-    BMP280_FROM_CONSUMER, BMP280_TO_I2C, BMP280_TO_TIMER, ERR_REQUEST, I2cClient, OP_READ_SAMPLE,
-    OP_REPORT, TimerClient, TimerClock, sample_status,
+    BMP280_ADDR, BMP280_FROM_CONSUMER, BMP280_TO_I2C, BMP280_TO_TIMER, ERR_REQUEST, I2cClient,
+    OP_READ_SAMPLE, OP_REPORT, TimerClient, TimerClock, sample_status,
 };
 use sel4_microkit::{
     Channel, ChannelSet, Handler, Infallible, MessageInfo, debug_println, protection_domain,
     with_msg_regs_mut,
 };
-use sensor_bmp280::{ADDR_SDO_LOW, Bmp280};
+use sensor_bmp280::Bmp280;
 use sensor_wire::{SAMPLE_WORDS, sample_to_words};
 
 /// The sensor's ID in its samples.
@@ -25,10 +25,10 @@ const SENSOR_ID: u32 = 1;
 fn init() -> HandlerImpl {
     debug_println!(
         "bmp280: expects a BMP280 at {:#04x}, no device mapped",
-        ADDR_SDO_LOW
+        BMP280_ADDR
     );
     HandlerImpl {
-        sensor: Bmp280::new(I2cClient::new(BMP280_TO_I2C), ADDR_SDO_LOW, SENSOR_ID, 1),
+        sensor: Bmp280::new(I2cClient::new(BMP280_TO_I2C), BMP280_ADDR, SENSOR_ID, 1),
         // The driver's sleeps: the 2 ms start-up after a reset, the 5.5 ms of
         // each conversion and the 1 ms between status polls.
         clock: TimerClock::new(TimerClient::new(BMP280_TO_TIMER)),

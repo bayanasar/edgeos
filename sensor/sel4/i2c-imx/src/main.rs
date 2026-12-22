@@ -23,8 +23,8 @@ use core::ptr::NonNull;
 use core::time::Duration;
 
 use pd_common::{
-    CounterClock, I2C_FROM_BMP280, I2C_FROM_PCF8591, I2C_IRQ, I2C_TO_TIMER, I2cCounts,
-    OP_I2C_COUNTS, Timeout, TimerClient,
+    BMP280_ADDR, CounterClock, I2C_FROM_BMP280, I2C_FROM_PCF8591, I2C_IRQ, I2C_TO_TIMER, I2cCounts,
+    OP_I2C_COUNTS, PCF8591_ADDR, Timeout, TimerClient,
 };
 use sel4_microkit::ipc::{self, Event};
 use sel4_microkit::{
@@ -36,9 +36,13 @@ use sensor_i2c_queue::Queue;
 use sensor_imx_i2c::{I2DR, IFDR_24MHZ_100KHZ, ImxI2c, Regs, Wait};
 use sensor_wire::{I2C_UNKNOWN, MAX_READ, REPLY_WORDS};
 
-/// Each client's channel; its place here is its slot in the queue. One that
+/// Each client's channel and the address of its device, the only one on the bus
+/// that it can reach. Its place here is its slot in the queue. A client that
 /// the system file leaves out never calls, so it is never signalled.
-const CLIENTS: [Channel; 2] = [I2C_FROM_BMP280, I2C_FROM_PCF8591];
+const CLIENTS: [(Channel, u8); 2] = [
+    (I2C_FROM_BMP280, BMP280_ADDR),
+    (I2C_FROM_PCF8591, PCF8591_ADDR),
+];
 
 /// The longest one transfer may hold the bus, whatever deadline its client
 /// sends: about twice the longest the wire format allows, 50 bytes or 4.5 ms
@@ -59,7 +63,7 @@ impl Desk {
     /// Answers one call. It looks only at the queue and the counts, so the
     /// answer never waits for the bus.
     fn answer(&self, channel: Channel, message: MessageInfo) -> MessageInfo {
-        let Some(client) = CLIENTS.iter().position(|c| *c == channel) else {
+        let Some(client) = CLIENTS.iter().position(|(c, _)| *c == channel) else {
             return MessageInfo::new(I2C_UNKNOWN, 0);
         };
         let n = message.count();
@@ -229,7 +233,7 @@ fn init() -> Never {
     #[cfg(feature = "byte-time")]
     let regs = byte_time::HideCompletion::new(regs);
     let desk = Desk {
-        queue: RefCell::new(Queue::new()),
+        queue: RefCell::new(Queue::new(CLIENTS.map(|(_, device)| device))),
         counts: Cell::new(I2cCounts::default()),
     };
     let wait = IrqWait {
@@ -290,6 +294,6 @@ fn run_transfers(desk: &Desk, i2c: &mut impl I2c, clock: &CounterClock) {
             i2c.transfer(request.addr, request.write(), read, deadline)
         };
         desk.queue.borrow_mut().end(client, status, read);
-        CLIENTS[client].notify();
+        CLIENTS[client].0.notify();
     }
 }

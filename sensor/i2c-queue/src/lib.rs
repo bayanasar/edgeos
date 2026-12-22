@@ -4,10 +4,13 @@
 //! A client submits a transfer, is signalled when it has ended, and collects
 //! the result. Each client has one slot here. The server chooses the slot by
 //! where a message came from, never by anything in the message, so a client
-//! can neither fill nor empty another's. [`Queue::serve`] answers a message
-//! from the slots alone and touches no bus, so an answer never waits for a
-//! transfer. Transfers run one at a time, round robin: a request that waits
-//! is passed over at most once by each other client, however often they ask.
+//! can neither fill nor empty another's. The server also says which device is
+//! whose, and a client can reach only its own: on a shared bus it could
+//! otherwise reset another client's sensor or change its settings.
+//! [`Queue::serve`] answers a message from the slots alone and touches no bus,
+//! so an answer never waits for a transfer. Transfers run one at a time, round
+//! robin: a request that waits is passed over at most once by each other
+//! client, however often they ask.
 //!
 //! The queue holds no clock and signals no one. Its server takes a request
 //! with [`Queue::start`], runs it, records how it ended with [`Queue::end`]
@@ -60,16 +63,21 @@ impl Reply {
 /// One slot for each of `N` clients.
 pub struct Queue<const N: usize> {
     slots: [Slot; N],
+    /// The address of each client's device.
+    devices: [u8; N],
     /// The client considered first for the next transfer: the one after the
     /// last that had the bus.
     first: usize,
 }
 
 impl<const N: usize> Queue<N> {
-    pub const fn new() -> Self {
+    /// `devices` is the address of each client's device, the only one it can
+    /// reach.
+    pub const fn new(devices: [u8; N]) -> Self {
         const { assert!(N > 0) };
         Queue {
             slots: [Slot::Empty; N],
+            devices,
             first: 0,
         }
     }
@@ -83,8 +91,8 @@ impl<const N: usize> Queue<N> {
     /// - [`I2C_COLLECT`], an empty message, fetches the result and empties the
     ///   slot.
     ///
-    /// Anything else, and any message that is malformed, is refused and
-    /// changes nothing.
+    /// Anything else, a message that is malformed, and a transfer with a
+    /// device that is not the client's own are refused and change nothing.
     ///
     /// Panics unless `client < N`: the number is the server's own.
     pub fn serve(
@@ -101,6 +109,9 @@ impl<const N: usize> Queue<N> {
                     Ok(request) => request,
                     Err(e) => return Reply::bare(status_label(Err(e))),
                 };
+                if request.addr != self.devices[client] {
+                    return Reply::bare(status_label(Err(BusError::Invalid)));
+                }
                 if matches!(slot, Slot::Waiting(_) | Slot::Running(_)) {
                     return Reply::bare(I2C_BUSY);
                 }
@@ -159,12 +170,6 @@ impl<const N: usize> Queue<N> {
     }
 }
 
-impl<const N: usize> Default for Queue<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,7 +183,22 @@ mod tests {
     const INVALID: Reply = Reply::bare(BusError::Invalid as u64);
     const UNKNOWN: Reply = Reply::bare(I2C_UNKNOWN);
 
-    fn submit<const N: usize>(q: &mut Queue<N>, client: usize, addr: u8, read_len: usize) -> Reply {
+    /// A queue whose client `n` has the device at 0x10 + `n`.
+    fn queue<const N: usize>() -> Queue<N> {
+        Queue::new(std::array::from_fn(|n| 0x10 + n as u8))
+    }
+
+    /// Submits a transfer with the client's own device.
+    fn submit<const N: usize>(q: &mut Queue<N>, client: usize, read_len: usize) -> Reply {
+        submit_to(q, client, q.devices[client], read_len)
+    }
+
+    fn submit_to<const N: usize>(
+        q: &mut Queue<N>,
+        client: usize,
+        addr: u8,
+        read_len: usize,
+    ) -> Reply {
         let mut words = [0; REQUEST_WORDS];
         let n = request_to_words(addr, &[0xF7], read_len, Instant::from_nanos(9), &mut words);
         q.serve(
@@ -208,13 +228,13 @@ mod tests {
 
     #[test]
     fn a_transfer_goes_from_submit_to_collect() {
-        let mut q = Queue::<2>::new();
+        let mut q = queue::<2>();
         assert_eq!(collect(&mut q, 1, 0).0, NONE);
-        assert_eq!(submit(&mut q, 1, 0x76, 6), ACCEPTED);
+        assert_eq!(submit(&mut q, 1, 6), ACCEPTED);
         assert_eq!(collect(&mut q, 1, 0).0, PENDING, "waiting");
 
         let (client, request) = q.start().unwrap();
-        assert_eq!((client, request.addr, request.read_len), (1, 0x76, 6));
+        assert_eq!((client, request.addr, request.read_len), (1, 0x11, 6));
         assert_eq!(request.write(), [0xF7]);
         assert_eq!(request.deadline, Instant::from_nanos(9));
         assert_eq!(collect(&mut q, 1, 0).0, PENDING, "on the bus");
@@ -231,24 +251,24 @@ mod tests {
 
     #[test]
     fn the_longest_read_fills_the_reply_and_a_write_leaves_it_empty() {
-        let mut q = Queue::<1>::new();
-        submit(&mut q, 0, 0x50, MAX_READ);
+        let mut q = queue::<1>();
+        submit(&mut q, 0, MAX_READ);
         run(&mut q, 0xA5);
         let full = Reply {
             label: 0,
             words: REPLY_WORDS,
         };
         assert_eq!(collect(&mut q, 0, MAX_READ), (full, vec![0xA5; MAX_READ]));
-        submit(&mut q, 0, 0x50, 0);
+        submit(&mut q, 0, 0);
         run(&mut q, 0);
         assert_eq!(collect(&mut q, 0, 0).0, ACCEPTED, "success, no words");
     }
 
     #[test]
     fn a_failed_transfer_gives_its_status_and_no_bytes() {
-        let mut q = Queue::<1>::new();
+        let mut q = queue::<1>();
         for e in [BusError::Nak, BusError::Timeout, BusError::Io] {
-            submit(&mut q, 0, 0x76, 4);
+            submit(&mut q, 0, 4);
             let (client, _) = q.start().unwrap();
             q.end(client, Err(e), &[0xEE; 4]);
             assert_eq!(
@@ -261,24 +281,24 @@ mod tests {
 
     #[test]
     fn a_second_submit_is_refused_until_the_first_has_ended() {
-        let mut q = Queue::<2>::new();
-        submit(&mut q, 0, 0x11, 1);
-        assert_eq!(submit(&mut q, 0, 0x22, 1), BUSY, "waiting");
+        let mut q = queue::<2>();
+        submit(&mut q, 0, 1);
+        assert_eq!(submit(&mut q, 0, 2), BUSY, "waiting");
         let (client, request) = q.start().unwrap();
-        assert_eq!(request.addr, 0x11, "the refused request changed nothing");
-        assert_eq!(submit(&mut q, 0, 0x22, 1), BUSY, "on the bus");
+        assert_eq!(request.read_len, 1, "the refused request changed nothing");
+        assert_eq!(submit(&mut q, 0, 2), BUSY, "on the bus");
         q.end(client, Ok(()), &[7]);
         // An uncollected result gives way.
-        assert_eq!(submit(&mut q, 0, 0x33, 1), ACCEPTED);
+        assert_eq!(submit(&mut q, 0, 3), ACCEPTED);
         assert_eq!(collect(&mut q, 0, 0).0, PENDING, "the old result is gone");
-        assert_eq!(q.start().unwrap().1.addr, 0x33);
+        assert_eq!(q.start().unwrap().1.read_len, 3);
     }
 
     #[test]
     fn clients_see_only_their_own_slot() {
-        let mut q = Queue::<3>::new();
-        submit(&mut q, 0, 0x10, 1);
-        submit(&mut q, 2, 0x12, 1);
+        let mut q = queue::<3>();
+        submit(&mut q, 0, 1);
+        submit(&mut q, 2, 1);
         assert_eq!(collect(&mut q, 1, 0).0, NONE);
         assert_eq!(run(&mut q, 0xA0), Some(0));
         assert_eq!(run(&mut q, 0xA2), Some(2));
@@ -288,15 +308,31 @@ mod tests {
     }
 
     #[test]
+    fn a_client_reaches_no_device_but_its_own() {
+        let mut q = queue::<2>();
+        for (client, own) in [(0, 0x10), (1, 0x11)] {
+            for addr in (0..=0x7F).filter(|a| *a != own) {
+                assert_eq!(submit_to(&mut q, client, addr, 1), INVALID, "{addr:#x}");
+            }
+            assert_eq!(collect(&mut q, client, 0).0, NONE);
+        }
+        assert!(q.start().is_none(), "nothing reaches the bus");
+
+        submit(&mut q, 0, 3);
+        assert_eq!(submit_to(&mut q, 0, 0x11, 1), INVALID);
+        assert_eq!(q.start().unwrap().1.read_len, 3, "the first stands");
+    }
+
+    #[test]
     fn malformed_messages_are_refused_and_change_nothing() {
         let mut good = [0; REQUEST_WORDS];
-        let n = request_to_words(0x76, &[1, 2, 3], 4, Instant::from_nanos(0), &mut good).unwrap();
+        let n = request_to_words(0x10, &[1, 2, 3], 4, Instant::from_nanos(0), &mut good).unwrap();
         let mut long = [0; 120];
         long[..n].copy_from_slice(&good[..n]);
         for prepared in [NONE, PENDING] {
-            let mut q = Queue::<1>::new();
+            let mut q = queue::<1>();
             if prepared == PENDING {
-                submit(&mut q, 0, 0x11, 1);
+                submit(&mut q, 0, 1);
             }
             for (label, message, expected) in [
                 (I2C_SUBMIT, &good[..n - 1], INVALID),
@@ -316,18 +352,18 @@ mod tests {
 
     #[test]
     fn a_client_that_always_asks_again_gets_every_other_turn() {
-        let mut q = Queue::<2>::new();
+        let mut q = queue::<2>();
         let mut turns = Vec::new();
         for _ in 0..4 {
-            submit(&mut q, 0, 0x10, 1);
-            submit(&mut q, 1, 0x11, 1);
+            submit(&mut q, 0, 1);
+            submit(&mut q, 1, 1);
             turns.extend(run(&mut q, 0));
         }
         assert_eq!(turns, [0, 1, 0, 1]);
         // Alone, it need not wait for a client that asks for nothing.
         while run(&mut q, 0).is_some() {}
         for _ in 0..3 {
-            submit(&mut q, 0, 0x10, 1);
+            submit(&mut q, 0, 1);
             assert_eq!(run(&mut q, 0), Some(0));
         }
         assert_eq!(run(&mut q, 0), None);
@@ -343,11 +379,12 @@ mod tests {
             }
             let copy = || Queue {
                 slots: q.slots,
+                devices: q.devices,
                 first: q.first,
             };
             for client in 0..3 {
                 let (mut next, mut passed) = (copy(), passed);
-                if submit(&mut next, client, 0x10, 0) == ACCEPTED {
+                if submit(&mut next, client, 0) == ACCEPTED {
                     passed[client] = Some(0);
                     step(&next, passed, depth - 1, worst);
                 }
@@ -373,15 +410,15 @@ mod tests {
             }
         }
         let mut worst = 0;
-        step(&Queue::new(), [None; 3], 8, &mut worst);
+        step(&queue(), [None; 3], 8, &mut worst);
         assert_eq!(worst, 2);
     }
 
     #[test]
     #[should_panic]
     fn a_read_of_another_length_is_a_server_bug() {
-        let mut q = Queue::<1>::new();
-        submit(&mut q, 0, 0x11, 2);
+        let mut q = queue::<1>();
+        submit(&mut q, 0, 2);
         let (client, _) = q.start().unwrap();
         q.end(client, Ok(()), &[1]);
     }
@@ -389,8 +426,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "client 1 has no transfer on the bus")]
     fn ending_a_transfer_that_was_not_started_is_a_server_bug() {
-        let mut q = Queue::<2>::new();
-        submit(&mut q, 1, 0x11, 0);
+        let mut q = queue::<2>();
+        submit(&mut q, 1, 0);
         q.end(1, Ok(()), &[]);
     }
 }

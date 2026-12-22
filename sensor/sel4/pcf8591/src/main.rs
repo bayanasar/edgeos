@@ -12,10 +12,12 @@
 
 use core::time::Duration;
 
-use pd_common::{I2cClient, PCF8591_TO_I2C, PCF8591_TO_TIMER, TimerClient, TimerClock, wait_input};
+use pd_common::{
+    I2cClient, PCF8591_ADDR, PCF8591_TO_I2C, PCF8591_TO_TIMER, TimerClient, TimerClock, wait_input,
+};
 use sel4_microkit::{Never, debug_println, protection_domain};
 use sensor_core::bus::{BusError, Clock};
-use sensor_pcf8591::{BASE_ADDR, Error, INPUTS, Pcf8591};
+use sensor_pcf8591::{Error, INPUTS, Pcf8591};
 
 /// The sensor's ID in its samples.
 const SENSOR_ID: u32 = 2;
@@ -28,11 +30,11 @@ const PERIOD: Duration = Duration::from_millis(20);
 
 #[protection_domain]
 fn init() -> Never {
-    debug_println!("pcf8591: expects a PCF8591 at {BASE_ADDR:#04x}, no device mapped");
+    debug_println!("pcf8591: expects a PCF8591 at {PCF8591_ADDR:#04x}, no device mapped");
     let clock = TimerClock::new(TimerClient::new(PCF8591_TO_TIMER));
     let mut adc = Pcf8591::new(
         I2cClient::new(PCF8591_TO_I2C),
-        BASE_ADDR,
+        PCF8591_ADDR,
         VREF_MV,
         SENSOR_ID,
         1,

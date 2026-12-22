@@ -35,9 +35,11 @@ There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
   and collects the status and the bytes. Each client has one slot in the
   domain's queue (`sensor-i2c-queue`), found by the channel its call arrived
   on, and transfers run one at a time, round robin between the clients that
-  wait. The domain never waits inside a call: it answers each one before it
-  receives the next, so one reply object is enough however many clients it
-  has.
+  wait. Each client can reach one address, that of its own device, and any
+  other is refused: on a shared bus a faulty driver could otherwise change
+  another sensor's settings. The domain never waits inside a call: it answers
+  each one before it receives the next, so one reply object is enough however
+  many clients it has.
 - While a byte is on the bus `i2c_imx` blocks until the controller
   interrupts, the timer signals the deadline or a client calls, and it
   answers the call before it goes back to waiting; lower priorities run in
