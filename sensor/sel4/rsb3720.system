@@ -20,6 +20,10 @@
   so the client would spin or poll with nothing logged. A fourth client of
   timer needs another timer.
 
+  Only timer and i2c_imx signal, each its clients. Every other end has
+  notify="false", because a signal from it would serve nothing and could do
+  harm: the consumer, which expects none, would stop at one.
+
   bmp280 serves exactly one client: one channel only may have its pp="true"
   end calling it. It blocks inside the call it is serving, so a second domain
   calling it would be left inactive, with no fault and nothing logged.
@@ -49,22 +53,22 @@
     </protection_domain>
 
     <channel>
-        <end pd="i2c_imx" id="2" pp="true" />
+        <end pd="i2c_imx" id="2" pp="true" notify="false" />
         <end pd="timer" id="1" />
     </channel>
 
     <channel>
-        <end pd="bmp280" id="2" pp="true" />
+        <end pd="bmp280" id="2" pp="true" notify="false" />
         <end pd="timer" id="2" />
     </channel>
 
     <channel>
-        <end pd="bmp280" id="0" pp="true" />
+        <end pd="bmp280" id="0" pp="true" notify="false" />
         <end pd="i2c_imx" id="0" />
     </channel>
 
     <channel>
-        <end pd="consumer" id="0" pp="true" />
-        <end pd="bmp280" id="1" />
+        <end pd="consumer" id="0" pp="true" notify="false" />
+        <end pd="bmp280" id="1" notify="false" />
     </channel>
 </system>

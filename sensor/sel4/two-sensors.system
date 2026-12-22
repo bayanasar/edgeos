@@ -35,32 +35,32 @@
     </protection_domain>
 
     <channel>
-        <end pd="i2c_imx" id="2" pp="true" />
+        <end pd="i2c_imx" id="2" pp="true" notify="false" />
         <end pd="timer" id="1" />
     </channel>
 
     <channel>
-        <end pd="bmp280" id="2" pp="true" />
+        <end pd="bmp280" id="2" pp="true" notify="false" />
         <end pd="timer" id="2" />
     </channel>
 
     <channel>
-        <end pd="pcf8591" id="1" pp="true" />
+        <end pd="pcf8591" id="1" pp="true" notify="false" />
         <end pd="timer" id="3" />
     </channel>
 
     <channel>
-        <end pd="bmp280" id="0" pp="true" />
+        <end pd="bmp280" id="0" pp="true" notify="false" />
         <end pd="i2c_imx" id="0" />
     </channel>
 
     <channel>
-        <end pd="pcf8591" id="0" pp="true" />
+        <end pd="pcf8591" id="0" pp="true" notify="false" />
         <end pd="i2c_imx" id="3" />
     </channel>
 
     <channel>
-        <end pd="consumer" id="0" pp="true" />
-        <end pd="bmp280" id="1" />
+        <end pd="consumer" id="0" pp="true" notify="false" />
+        <end pd="bmp280" id="1" notify="false" />
     </channel>
 </system>
