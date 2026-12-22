@@ -44,29 +44,12 @@
 #include <utils/util.h>
 #include <vka/capops.h>
 
+#include "manager.h"
 #include "protocol.h"
 
-/* A 1 GiB page-table entry (Sv39 top level, AArch64 level 1) that nothing else uses. */
-#define BUF_VADDR  0x2000000000ul
 #define BUF_LEN    BIT(seL4_PageBits)
 #define RING       4   /* buffers in the ring */
 #define HANDOFFS   32  /* producer-to-consumer handoffs through the ring */
-
-/* Step 3 uses the next two 2 MiB regions; clients reserve all three. */
-#define COST_VADDR  (BUF_VADDR + BIT(21))      /* buffers of 4 KiB frames */
-#define LARGE_VADDR (BUF_VADDR + 2 * BIT(21))  /* a buffer of one 2 MiB frame */
-#define CLIENT_RESERVED BIT(23)
-#define MAX_FRAMES 16
-
-#if defined(CONFIG_BENCHMARK_TRACK_KERNEL_ENTRIES)
-#define COUNT_ENTRIES 1
-#define COST_HANDOFFS 8
-#elif defined(CONFIG_EXPORT_VCNT_USER)
-#define TIME_HANDOFFS 1
-#define COST_HANDOFFS 64
-#else
-#error "step 3 needs KernelBenchmarks track_kernel_entries or KernelArmExportVCNTUser"
-#endif
 
 /* Step 4: QEMU virt's goldfish RTC, a nanosecond counter with one alarm. */
 #define RTC_PADDR   0x101000
@@ -80,28 +63,9 @@
 static char allocator_mem_pool[ALLOCATOR_STATIC_POOL_SIZE];
 static sel4utils_alloc_data_t vspace_data;
 static simple_t simple;
-static vka_t vka;
-static vspace_t vspace;
+vka_t vka;
+vspace_t vspace;
 static int checks_run, checks_passed;
-
-typedef struct {
-    sel4utils_process_t proc;
-    seL4_CPtr ep;        /* its fault endpoint, also the one it calls */
-    cspacepath_t reply;  /* saved reply capability for its last call or fault */
-} client_t;
-
-typedef struct {
-    vka_object_t frame;
-    cspacepath_t cap;  /* the manager's original; grants are copies of it */
-} frame_t;
-
-typedef struct {
-    bool fault;
-    seL4_Word fault_addr;
-    seL4_Word label;
-    seL4_Word seq;
-    uint32_t sum;
-} answer_t;
 
 static frame_t quarantine;
 
@@ -166,7 +130,7 @@ static void bootstrap(void)
                                      simple_get_pd(&simple));
 }
 
-static void check(bool ok, const char *what)
+void check(bool ok, const char *what)
 {
     checks_run++;
     if (ok) {
@@ -180,7 +144,7 @@ static seL4_Word slot_va(int slot)
     return BUF_VADDR + (seL4_Word)slot * BUF_LEN;
 }
 
-static frame_t new_frame(seL4_Word bits)
+frame_t new_frame(seL4_Word bits)
 {
     frame_t f;
     ZF_LOGF_IF(vka_alloc_frame(&vka, bits, &f.frame), "frame");
@@ -221,7 +185,7 @@ static void grant_into(cspacepath_t *copy, frame_t *f, client_t *c, seL4_Word va
 }
 
 /* As grant_into, in a new slot. */
-static cspacepath_t grant(frame_t *f, client_t *c, seL4_Word va, seL4_CapRights_t rights)
+cspacepath_t grant(frame_t *f, client_t *c, seL4_Word va, seL4_CapRights_t rights)
 {
     cspacepath_t copy;
     ZF_LOGF_IF(vka_cspace_alloc_path(&vka, &copy), "slot");
@@ -230,7 +194,7 @@ static cspacepath_t grant(frame_t *f, client_t *c, seL4_Word va, seL4_CapRights_
 }
 
 /* Takes every grant of `f` back. Returns the revoke's error code. */
-static int revoke(frame_t *f)
+int revoke(frame_t *f)
 {
 #ifdef ZC_MUTANT_SKIP_REVOKE
     return 0;
@@ -261,7 +225,7 @@ static answer_t decode(seL4_MessageInfo_t info)
 }
 
 /* Waits for the client's next call or fault and keeps the reply capability. */
-static answer_t wait_for(client_t *c)
+answer_t wait_for(client_t *c)
 {
     seL4_Word badge;
     seL4_MessageInfo_t info = seL4_Recv(c->ep, &badge);
@@ -271,7 +235,7 @@ static answer_t wait_for(client_t *c)
 }
 
 /* Replies to the client's last call with a command. */
-static void send_command(client_t *c, seL4_Word cmd, seL4_Word va, size_t len, seL4_Word seq)
+void send_command(client_t *c, seL4_Word cmd, seL4_Word va, size_t len, seL4_Word seq)
 {
     seL4_SetMR(0, va);
     seL4_SetMR(1, len);
@@ -280,7 +244,7 @@ static void send_command(client_t *c, seL4_Word cmd, seL4_Word va, size_t len, s
 }
 
 /* Sends a command and waits for the client's answer. */
-static answer_t command_len(client_t *c, seL4_Word cmd, seL4_Word va, size_t len, seL4_Word seq)
+answer_t command_len(client_t *c, seL4_Word cmd, seL4_Word va, size_t len, seL4_Word seq)
 {
     send_command(c, cmd, va, len, seq);
     return wait_for(c);
@@ -292,20 +256,25 @@ static answer_t command(client_t *c, seL4_Word cmd, seL4_Word va, seL4_Word seq)
 }
 
 /*
- * Completes a faulted access on the quarantine page: maps it where the
- * client faulted, resumes the client, and unmaps it once the client answers.
+ * Completes a faulted access on frame `f`: maps it at `va`, where the client
+ * faulted, resumes the client, and unmaps it once the client answers.
  * This is the test harness's policy, so that one client can be probed many
  * times. A real manager would stop or restart a client that faults, not hand
  * it a writable page to finish the access.
  */
-static answer_t resume_on_quarantine(client_t *c, seL4_Word fault_addr)
+answer_t resume_on(frame_t *f, client_t *c, seL4_Word va)
 {
-    cspacepath_t q = grant(&quarantine, c, fault_addr & ~(BUF_LEN - 1), seL4_ReadWrite);
+    cspacepath_t q = grant(f, c, va, seL4_ReadWrite);
     seL4_Send(c->reply.capPtr, seL4_MessageInfo_new(0, 0, 0, 0));
     answer_t a = wait_for(c);
     ZF_LOGF_IF(vka_cnode_delete(&q), "unmap quarantine");
     vka_cspace_free_path(&vka, q);
     return a;
+}
+
+static answer_t resume_on_quarantine(client_t *c, seL4_Word fault_addr)
+{
+    return resume_on(&quarantine, c, fault_addr & ~(BUF_LEN - 1));
 }
 
 /* True if the access faulted at `va`; the client is then resumed harmlessly. */
@@ -333,7 +302,7 @@ static uint32_t expected_sum(uint32_t seq)
     return expected_sum_len(seq, BUF_LEN);
 }
 
-static void spawn(client_t *c)
+void spawn(client_t *c)
 {
     sel4utils_process_config_t config = process_config_default_simple(&simple, "zc_client",
                                                                       seL4_MaxPrio - 1);
@@ -481,31 +450,7 @@ static void producer_consumer(client_t *p, client_t *c, frame_t ring[RING])
  * seL4_DebugCapIdentify per free, which vka_cspace_free makes in debug builds.
  */
 
-typedef enum { ENFORCED, COPIER, SHARED, SCHEMES } scheme_t;
 static const char *const scheme_name[SCHEMES] = { "enforced", "copier", "shared" };
-
-typedef struct {
-    int frames;
-    seL4_Word bits;
-    frame_t f[MAX_FRAMES];
-} buffer_t;
-
-typedef struct {
-    seL4_Word ipc;     /* calls and receives on endpoints, sends on reply caps */
-    seL4_Word save;    /* CNode_SaveCaller */
-    seL4_Word copy;    /* CNode_Copy */
-    seL4_Word map;     /* Page_Map */
-    seL4_Word revoke;  /* CNode_Revoke */
-    seL4_Word other;   /* any other system call */
-    seL4_Word reset;   /* benchmark and debug calls: only the reset that opens the window */
-    seL4_Word irq;     /* unlabelled entries: interrupts (see tally_entry) */
-    size_t copied;     /* bytes the manager copied */
-    /* Counter ticks in the window, timing builds only. */
-    uint64_t t_total;  /* the whole window */
-    uint64_t t_grant;  /* enforced: the grants (copy and map per frame), both sides */
-    uint64_t t_revoke; /* enforced: the revokes, both sides */
-    uint64_t t_copy;   /* copier: the copy */
-} tally_t;
 
 #ifdef COUNT_ENTRIES
 /* Cap types as the kernel logs them (arch/.../64/mode/object/structures.bf, RISC-V and AArch64). */
@@ -576,29 +521,8 @@ static void window_close(tally_t *t)
         tally_entry(t, kernel_log[i].entry);
     }
 }
-
-/* Counting builds take no timestamps. */
-static uint64_t stamp(void)
-{
-    return 0;
-}
 #else
 static uint64_t window_start;
-
-/* The generic timer's virtual counter; the isb keeps it after the work before it. */
-static uint64_t stamp(void)
-{
-    uint64_t t;
-    asm volatile("isb; mrs %0, cntvct_el0" : "=r"(t) : : "memory");
-    return t;
-}
-
-static uint64_t counter_hz(void)
-{
-    uint64_t f;
-    asm volatile("mrs %0, cntfrq_el0" : "=r"(f));
-    return f;
-}
 
 static void window_init(void)
 {
@@ -615,12 +539,12 @@ static void window_close(tally_t *t)
 }
 #endif
 
-static size_t buffer_len(const buffer_t *b)
+size_t buffer_len(const buffer_t *b)
 {
     return (size_t)b->frames << b->bits;
 }
 
-static buffer_t new_buffer(int frames, seL4_Word bits)
+buffer_t new_buffer(int frames, seL4_Word bits)
 {
     buffer_t b = { .frames = frames, .bits = bits };
     for (int i = 0; i < frames; i++) {
@@ -630,7 +554,7 @@ static buffer_t new_buffer(int frames, seL4_Word bits)
 }
 
 /* Revokes every grant of `b` and frees its frames. */
-static void free_buffer(buffer_t *b)
+void free_buffer(buffer_t *b)
 {
     for (int i = 0; i < b->frames; i++) {
         ZF_LOGF_IF(vka_cnode_revoke(&b->f[i].cap), "revoke");
@@ -639,8 +563,8 @@ static void free_buffer(buffer_t *b)
 }
 
 /* Grants every frame of `b` to `c` from `va` on, into the empty slots `g`. */
-static void grant_buffer(buffer_t *b, client_t *c, seL4_Word va, seL4_CapRights_t rights,
-                         cspacepath_t g[])
+void grant_buffer(buffer_t *b, client_t *c, seL4_Word va, seL4_CapRights_t rights,
+                  cspacepath_t g[])
 {
     for (int i = 0; i < b->frames; i++) {
         grant_into(&g[i], &b->f[i], c, va + ((seL4_Word)i << b->bits), rights);
@@ -655,7 +579,7 @@ static void revoke_buffer(buffer_t *b)
     }
 }
 
-static void alloc_paths(int n, cspacepath_t g[])
+void alloc_paths(int n, cspacepath_t g[])
 {
     for (int i = 0; i < n; i++) {
         ZF_LOGF_IF(vka_cspace_alloc_path(&vka, &g[i]), "slot");
@@ -663,7 +587,7 @@ static void alloc_paths(int n, cspacepath_t g[])
 }
 
 /* Releases slots that a revoke has emptied. */
-static void free_paths(int n, cspacepath_t g[])
+void free_paths(int n, cspacepath_t g[])
 {
     for (int i = 0; i < n; i++) {
         vka_cspace_free_path(&vka, g[i]);
@@ -699,13 +623,14 @@ static void unmap_from_manager(buffer_t *b, uint8_t *va)
 /*
  * Runs COST_HANDOFFS handoffs of one buffer under one scheme inside a
  * window, after one handoff outside it that creates any page tables the
- * clients still lack. Sets `intact` if every consumer checksum equals the
- * producer's and the expected pattern.
+ * clients still lack. The clients use, and the copier copies, the first `len`
+ * bytes. Sets `intact` if every consumer checksum equals the producer's and
+ * the expected pattern.
  */
-static tally_t run(scheme_t s, client_t *p, client_t *c, int frames, seL4_Word bits, bool *intact)
+tally_t run(scheme_t s, client_t *p, client_t *c, int frames, seL4_Word bits, size_t len,
+            bool *intact)
 {
     buffer_t buf = new_buffer(frames, bits), priv = { 0 };
-    size_t len = buffer_len(&buf);
     seL4_Word va = bits == seL4_PageBits ? COST_VADDR : LARGE_VADDR;
     cspacepath_t gp[MAX_FRAMES], gc[MAX_FRAMES], gm[MAX_FRAMES], gn[MAX_FRAMES];
     uint8_t *from = NULL, *to = NULL;
@@ -788,15 +713,11 @@ static tally_t run(scheme_t s, client_t *p, client_t *c, int frames, seL4_Word b
     return t;
 }
 
-static const struct {
-    int frames;
-    seL4_Word bits;
-} sizes[] = {
+const struct size sizes[SIZES] = {
     { 1, seL4_PageBits },
     { MAX_FRAMES, seL4_PageBits },
     { 1, seL4_LargePageBits },
 };
-#define SIZES ARRAY_SIZE(sizes)
 
 #ifdef COUNT_ENTRIES
 static void report(tally_t t[SCHEMES][SIZES])
@@ -894,7 +815,8 @@ static void cost(client_t *p, client_t *c)
     for (scheme_t s = ENFORCED; s < SCHEMES; s++) {
         for (size_t z = 0; z < SIZES; z++) {
             bool ok;
-            t[s][z] = run(s, p, c, sizes[z].frames, sizes[z].bits, &ok);
+            t[s][z] = run(s, p, c, sizes[z].frames, sizes[z].bits,
+                          (size_t)sizes[z].frames << sizes[z].bits, &ok);
             intact[s] = intact[s] && ok;
         }
     }
