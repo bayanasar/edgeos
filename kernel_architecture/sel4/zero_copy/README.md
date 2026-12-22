@@ -1,6 +1,6 @@
 # Zero-copy buffer handoff on seL4
 
-Status: all 4 steps — one client, producer to consumer through a ring, the cost per handoff counted by the kernel and timed on an RSB-3720, and revocation on a deadline; 37/37 checks on QEMU 10.0.11, 30/30 on the board · Updated: 2026-10-21
+Status: all 5 steps — one client, producer to consumer through a ring, the cost per handoff counted by the kernel and timed on an RSB-3720, revocation on a deadline, and take-back from a client on another core; one core 37/37 checks on QEMU 10.0.11 and 30/30 on the board, 4 cores 43/43 and 35/35 · Updated: 2026-12-22
 
 A buffer manager (the root task) lends frames to clients in their own address
 spaces and takes them back, so a producer's data reaches a consumer without
@@ -32,6 +32,24 @@ timing checks, and step 4 is not built.
 `bash zero_copy.sh test /tmp/sel4-work rsb3720` runs that very file on QEMU's
 model of the i.MX 8M Plus EVK. The refusals mean the same there; the times
 mean nothing, and on a busy host the two timing checks on their order can fail.
+
+`CORES=2` to `4` in the environment boots that many cores and adds step 5, the
+take-back across cores. Two more settings serve that step:
+
+- `KERNEL` picks the kernel: `pinned`, the default on one core; `smp-fixes`,
+  the default on more (see Kernel for more than one core); or `no-shootdown`,
+  which is broken on purpose (see Stale translations).
+- `TAKE_BACK=1` adds step 5 to the one-core build, to have the same
+  measurement there. Without it that build is as before.
+
+With 4 cores the RSB-3720 image is very slow under QEMU, because a revoke waits
+for every core: raise `TEST_TIMEOUT`. No such run of the kernel with the fixes
+has gone past the 4 KiB cases yet; the board has passed them all.
+
+Each combination has a build directory and a log of its own. Step 5 adds 6
+checks on 4 cores under QEMU's `virt`: 43 in all. On the board, which also
+compares payload sizes, there are 32 checks on one core with `TAKE_BACK=1`, 34
+on 2 cores and 35 on 3 or 4.
 
 The test saves the serial log to `logs/build-zero-copy-test.log` and passes
 only on the success marker, a non-empty summary with every check passed, and no
@@ -112,6 +130,12 @@ so a probe that could never succeed cannot pass as a refusal.
 | The consumer, still reading | faults at the buffer address |
 | Resumed on quarantine | the consumer answers again |
 | Next handoff after the abort | arrives intact |
+| Step 5: a client on the manager's core, after the revoke | faults at its next access |
+| A client blocked in a call on another core | the same |
+| A client reading, or writing, on another core | faults; never reads what came after the revoke, and writes nothing after it |
+| A client in a loop of system calls and reads on another core | faults as well |
+| Readers on 2 and on 3 other cores at once | one revoke takes the buffer from all of them |
+| Payloads of 4 KiB to 128 KiB in one 2 MiB frame, lent and copied (board only) | arrive intact |
 
 Mutants checked on 2026-10-01, each failing the run at the check aimed at
 it: skipping the revoke; mapping the read-only grant writable; resuming a
@@ -237,6 +261,127 @@ For a CPU client, the revoke does all of the take-back: it unmaps the frame
 and returns the capability in one invocation. A device would need its IOTLB
 synchronised and its cache maintained between the unmap and the return.
 
+## Taking a buffer back from another core (step 5)
+
+A revoke clears the page-table entry, but a client that runs on another core
+may still have the translation in that core's TLB, and only that core can
+drop it. So the kernel has to reach the other cores and wait for them:
+
+- **AArch64:** by interrupt, although the architecture has a broadcast
+  instruction. `unmapPage` drops the translation locally (`tlbi vae1`), then
+  interrupts every other core that the kernel was built for and waits until
+  each has done the same (`invalidateTranslationSingle`,
+  `include/arch/arm/arch/machine/tlb.h`). One round per mapped frame and
+  holder, wherever the client ran.
+- **RISC-V:** through the firmware. `sfence` asks it to flush the whole TLB of
+  every other hart (`include/arch/riscv/arch/machine.h`), and the pinned
+  OpenSBI does them one after another.
+
+### Stale translations
+
+The manager maps the buffer for itself through the original capability, which
+a revoke leaves alone. The moment the revoke has returned it writes a sign
+into every page, with no system call in between: on RISC-V, mapping a page
+flushes every hart and would hide a stale translation. Then the client must
+fault. If it answers with the sign instead, or the manager finds its own words
+overwritten, the client's core used a translation that should be gone.
+
+The client is on the manager's core, or on another one: blocked in a call,
+reading, writing, or in a loop of system calls and reads. Two and three
+readers at once hold the buffer on as many cores. Each case runs with one
+4 KiB frame, 16 of them, and one 2 MiB frame.
+
+`KERNEL=no-shootdown` leaves out the call to the other cores, 1 line per
+architecture. Step 5 has to fail on that kernel, and does:
+
+- **On the board**, 4 cores, 3 runs: of 5,184 accesses that clients on other
+  cores tried after a revoke, 5,183 went through, at all three sizes, also by a
+  client that was blocked during the revoke. A client on the manager's own core
+  still faulted every time, because that core does drop its translation.
+- **Under QEMU** the readers and writers are caught, but not the blocked
+  client. QEMU presumably drops a core's translations when it changes address
+  space, so only a board can show that case.
+
+On the pinned kernel and on the one with the fixes, no such access went
+through.
+
+### Kernel for more than one core
+
+`KERNEL=smp-fixes` is the pinned kernel with 4 later commits of seL4's own,
+which the script fetches from the project and applies unchanged (`pins.sh`):
+
+- `75edb237`: on RISC-V, a core can lose a wake-up when two interrupts from
+  other cores fall together.
+- `828de76c`: a core can run in the kernel without holding its lock. On
+  AArch64 every interrupt that a revoke sends enters the pinned kernel that
+  way. That is by the source; no run here showed harm from it.
+- `75e882b2` and `a95bf634`: only because `828de76c` does not apply without
+  them.
+
+Three more commits to the same code are left out: one adds tests, one removes
+barriers, and one rewrites the lock's memory ordering, which by our reading
+corrects nothing on these two architectures.
+
+### What it costs on an RSB-3720
+
+Median of 3 runs of 64 samples, in µs, for a client on the manager's own core.
+The one-core row is the pinned kernel, the others are `smp-fixes`:
+
+| Cores in the build | One 4 KiB frame | One 2 MiB frame | 16 frames of 4 KiB |
+|---|---|---|---|
+| 1 | 1.00 | 1.12 | 15.2 |
+| 2 | 1.75 | 1.88 | 29.0 |
+| 3 | 1.88 | 1.88 | 41.8 |
+| 4 | 2.00 | 2.12 | 68.4 |
+| 4, `pinned` | 2.12 | 2.12 | 33.3 |
+| 4, `no-shootdown` | 1.38 | 1.50 | 21.2 |
+
+- **It does not matter where the client runs.** With 4 cores, one 4 KiB frame
+  costs 2.00 µs to take back from a client on the manager's core, blocked on
+  another, or reading or writing there, and 2.38 from one in a loop of system
+  calls.
+- **It matters how many cores the kernel was built for,** most of all with many
+  small frames: 16 frames are 16 rounds.
+- **Each further client that holds the frame adds about 1 µs**: 3.00 for two,
+  4.00 for three. Each has a mapping of its own, so each needs a round.
+- **The fixes double the case of 16 frames**, 68.4 µs against 33.3, presumably
+  because the interrupted cores now queue for the kernel's lock, and the next
+  revoke waits behind them.
+
+Lending against copying, by payload in one 2 MiB frame. Lending is two grants
+and two revokes:
+
+| Cores in the build | Lending 48 KiB, µs | Copying 48 KiB, µs | Lending is cheaper above, KiB |
+|---|---|---|---|
+| 1 | 6.3 | 9.5 | 31.0–31.5 |
+| 2 | 7.6 (7.3) | 9.4 (9.2) | 38.8–40.6 (38.0–38.1) |
+| 3 | 8.3 (7.9) | 9.4 (9.2) | 42.5–43.4 (41.3–42.0) |
+| 4 | 9.2 (9.0) | 9.4 (9.2) | 46.6–47.1 (46.5–47.6) |
+| 4, `pinned` | 8.0 (7.8) | 9.3 (9.2) | 41.4–42.6 (41.2) |
+
+In brackets: producer and consumer on other cores than the manager. The last
+column is each run's crossing, interpolated between neighbouring payloads.
+
+- So more cores in the build raise the size at which lending pays, from 31 to
+  47 KiB, and moving the clients to other cores hardly changes it.
+- The 40 KiB of step 3 came from the cost of lending a full 2 MiB payload,
+  7.9 µs. Measured with the payload itself, lending costs 6.3 µs on one core.
+
+**How far to trust a difference.** Runs of one image repeat within a few per
+cent, but two builds can differ by 1 to 2 µs for no reason that we know:
+
+- The image that gave step 3's table, run again on the same day, took 1.94 to
+  1.97 µs for a lone 4 KiB revoke on one core. A new build of the same step took
+  0.96 to 1.02. At the other sizes their grants and revokes agreed within 3 %.
+- The `no-shootdown` kernel skips work, and is quicker in the table above. Yet it
+  lends more slowly than `smp-fixes`: 10.9 µs against 9.0 with the clients on
+  other cores.
+
+So the step from 1.00 to 2.00 µs for a single frame could be partly the build,
+and so could any one step between two rows. What stands clear of that scatter
+is the cost of 16 frames, and the 3 µs by which lending gets dearer from 1 to 4
+cores.
+
 ## Not yet covered
 
 - Handoffs are sequential: the producer does not fill the next buffer while
@@ -245,4 +390,5 @@ synchronised and its cache maintained between the unmap and the return.
   maintenance. The IOMMU gate is where that can be tested.
 - A board's timer: step 4 uses QEMU's goldfish RTC.
 - Device DMA. This is a CPU-only path: no IOMMU invalidation or cache
-  maintenance is involved, and a single hart means no cross-core TLB shootdown.
+  maintenance is involved.
+- Step 5's cost on RISC-V hardware.
