@@ -54,10 +54,12 @@ may block for as long as their sensor or the next frame takes.
 - While a byte is on the bus `i2c_imx` blocks until the controller
   interrupts, the timer signals the deadline or a client calls, and it
   answers the call before it goes back to waiting; lower priorities run in
-  the meantime. What still spins, per transfer: 50 us after enabling the
-  controller, and at most three waits for the bus to turn busy or idle
-  (after the start, after a repeated start, and for the stop), each at most
-  1 ms and normally about one bit time. So a transfer keeps lower
+  the meantime. What still spins, per transfer: at most three waits for the
+  bus to turn busy or idle (after the start, after a repeated start, and for
+  the stop), each at most 1 ms and normally about one bit time. The
+  controller also takes 50 us to settle once it is enabled, which happens
+  before the first transfer and again after one that failed for another
+  reason than a chip that refused. So a transfer keeps lower
   priorities waiting about 3 ms at worst and normally some tens of
   microseconds, where the polled version could keep them waiting the whole
   transfer. A transfer holds the bus for at most 10 ms, whatever deadline

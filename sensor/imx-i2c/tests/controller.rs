@@ -368,8 +368,8 @@ impl Wait for Interrupt {
     fn finish(&mut self) {
         let mut m = self.0.0.borrow_mut();
         m.finishes += 1;
-        if m.control != 0 {
-            m.violation("finished with the block enabled");
+        if m.control & !I2CR_IEN != 0 {
+            m.violation("finished with more than the block enabled");
         }
     }
 }
@@ -420,9 +420,19 @@ fn bmp280() -> RegisterDevice {
     dev
 }
 
+/// After a transfer that ended as it should: ready for the next at once.
 fn assert_released(model: &Model) {
+    assert_left(model, I2CR_IEN);
+}
+
+/// After a timeout or lost arbitration: the next starts from a known state.
+fn assert_disabled(model: &Model) {
+    assert_left(model, 0);
+}
+
+fn assert_left(model: &Model, control: u8) {
     assert!(model.violations.is_empty(), "{:?}", model.violations);
-    assert_eq!(model.control, 0, "the block is left disabled");
+    assert_eq!(model.control, control, "the state the block is left in");
     assert_eq!(model.busy, model.held, "the bus is released");
     assert!(!model.line, "its interrupt line is left raised");
 }
@@ -532,7 +542,7 @@ fn a_byte_that_never_finishes_times_out_and_releases_the_bus() {
     );
     let _ = i2c.release();
     assert!(model.log.is_empty());
-    assert_released(&model);
+    assert_disabled(&model);
 }
 
 #[test]
@@ -552,7 +562,7 @@ fn a_start_that_never_takes_the_bus_times_out_within_the_bus_limit() {
         clock.0.get()
     );
     assert!(model.log.is_empty());
-    assert_released(&model);
+    assert_disabled(&model);
 }
 
 /// The model for a driver that is kept from running for 2 ms, twice the limit
@@ -624,7 +634,7 @@ fn a_bus_held_by_another_master_is_an_io_error() {
     );
     let _ = i2c.release();
     assert!(model.log.is_empty());
-    assert_released(&model);
+    assert_disabled(&model);
 }
 
 #[test]
@@ -637,6 +647,110 @@ fn the_first_and_last_unreserved_addresses_reach_the_bus() {
         assert_eq!(model.log.len(), 1, "address {addr:#x}");
         assert_released(&model);
     }
+}
+
+/// A clock that stands still but for sleeps, so that what passes between a stop
+/// and the next start is what the driver waits.
+#[derive(Clone, Default)]
+struct Still(Rc<Cell<i64>>);
+
+impl Clock for Still {
+    fn now(&self) -> Instant {
+        Instant::from_nanos(self.0.get())
+    }
+
+    fn sleep_until(&self, t: Instant) {
+        self.0.set(self.0.get().max(t.as_nanos()));
+    }
+}
+
+/// Notes the time from each stop, or from the beginning, to the next start.
+struct Starts {
+    regs: Shared,
+    clock: Still,
+    idle: i64,
+    waits: Rc<RefCell<Vec<i64>>>,
+}
+
+impl Regs for Starts {
+    fn read(&mut self, offset: usize) -> u8 {
+        self.regs.read(offset)
+    }
+
+    fn write(&mut self, offset: usize, value: u8) {
+        let owned = self.regs.read(I2CR) & I2CR_MSTA != 0;
+        self.regs.write(offset, value);
+        let owns = self.regs.read(I2CR) & I2CR_MSTA != 0;
+        let now = self.clock.0.get();
+        if owns && !owned {
+            self.waits.borrow_mut().push(now - self.idle);
+        } else if owned && !owns {
+            self.idle = now;
+        }
+    }
+}
+
+/// What the driver waits before each start: `transfers` are the addresses, and
+/// whether a byte completes too late.
+fn waits_before_starts(transfers: &[(u8, bool)]) -> Vec<i64> {
+    let shared = Shared::new(Model::with(counter(0x50)));
+    let (clock, waits) = (Still::default(), Rc::default());
+    let regs = Starts {
+        regs: shared.clone(),
+        clock: clock.clone(),
+        idle: 0,
+        waits: Rc::clone(&waits),
+    };
+    let wait = Interrupt(shared.clone());
+    let mut i2c = ImxI2c::with_wait(regs, clock.clone(), IFDR_24MHZ_100KHZ, wait);
+    for (addr, late) in transfers {
+        shared.0.borrow_mut().late = *late;
+        let soon = Instant::from_nanos(clock.0.get() + 1_000_000);
+        let expected = match (late, addr) {
+            (true, _) => Err(BusError::Timeout),
+            (_, 0x50) => Ok(()),
+            _ => Err(BusError::Nak),
+        };
+        assert_eq!(i2c.transfer(*addr, &[0], &mut [], soon), expected);
+        let left = if *late { 0 } else { I2CR_IEN };
+        assert_left(&shared.0.borrow(), left);
+    }
+    waits.take()
+}
+
+#[test]
+fn only_the_first_transfer_waits_for_the_block_to_settle() {
+    // The next find it enabled, also after a chip that refused.
+    let waits = waits_before_starts(&[(0x50, false), (0x50, false), (0x76, false), (0x50, false)]);
+    assert_eq!(waits, [50_000, 0, 0, 0]);
+}
+
+#[test]
+fn after_a_timeout_the_block_settles_again() {
+    let waits = waits_before_starts(&[(0x50, false), (0x50, true), (0x50, false), (0x50, false)]);
+    assert_eq!(waits, [50_000, 0, 50_000, 0]);
+}
+
+#[test]
+fn a_disturbance_while_the_bus_is_idle_costs_one_transfer_at_most() {
+    let shared = Shared::new(Model::with(counter(0x50)));
+    let wait = Interrupt(shared.clone());
+    let clock = StepClock::default();
+    let mut i2c = ImxI2c::with_wait(shared.clone(), clock, IFDR_24MHZ_100KHZ, wait);
+    let mut read = || i2c.transfer(0x50, &[7], &mut [0], deadline());
+    assert_eq!(read(), Ok(()));
+
+    // A flag that was raised between transfers is not the next one's.
+    shared.0.borrow_mut().ial = true;
+    assert_eq!(read(), Ok(()));
+
+    // What looks like another master's start: this transfer loses the bus, and
+    // the reset that follows leaves the next one a bus that is idle.
+    shared.0.borrow_mut().busy = true;
+    assert_eq!(read(), Err(BusError::Io));
+    assert_disabled(&shared.0.borrow());
+    assert_eq!(read(), Ok(()));
+    assert_released(&shared.0.borrow());
 }
 
 #[test]
@@ -731,7 +845,7 @@ fn interrupt_driven_byte_that_never_finishes_times_out() {
     assert_eq!(m.waits, 1);
     assert_eq!(m.finishes, 1);
     assert!(m.log.is_empty());
-    assert_released(&m);
+    assert_disabled(&m);
 }
 
 #[test]
@@ -746,7 +860,7 @@ fn a_byte_that_finishes_too_late_leaves_no_interrupt_behind() {
     drop(i2c);
     let m = shared.0.borrow();
     assert_eq!((m.waits, m.finishes), (1, 1));
-    assert_released(&m);
+    assert_disabled(&m);
 }
 
 #[test]

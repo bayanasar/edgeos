@@ -14,6 +14,26 @@
 //! Linux's normal mode does. The short waits for the bus to turn busy or
 //! idle always poll, as they do in Linux.
 //!
+//! One thing differs from Linux. Linux disables the block after every transfer
+//! and lets it settle for 50 us before the next. Here it stays enabled after a
+//! transfer that ended as it should, a refused one included, so that only the
+//! first one waits: U-Boot's `drivers/i2c/mxc_i2c.c` does the same on the same
+//! controller. After a timeout or lost arbitration it is disabled, which resets
+//! it, as in Linux and U-Boot and as the i.MX 8M Plus reference manual asks
+//! (IMX8MPRM rev. 3, page 7311, note).
+//!
+//! What the manual says about a block that stays enabled:
+//! - The time that the bus has to be free between a stop and the next start is
+//!   the hardware's business (page 7303, section 17.1.4.2).
+//! - Between transfers it is a slave, at the address in IADR, 0 after reset
+//!   (page 7314). A slave answers only when a master calls, and this is the only
+//!   one on its bus. Its interrupt is disabled then in any case.
+//! - It follows the bus, so that the busy flag tells the truth (page 7317). A
+//!   block that was just enabled does not know of a transfer under way (page
+//!   7315).
+//! - IFDR may be written before any start and outlives a reset by IEN (page
+//!   7315), so once would do. It is written with each enable, as in Linux.
+//!
 //! The controller must already be clocked and its pads muxed to I2C; neither
 //! is this driver's to touch, since both registers are shared with the rest
 //! of the chip.
@@ -74,7 +94,7 @@ pub trait Wait {
     fn wait(&mut self, clock: &impl Clock, deadline: Instant) -> Result<(), BusError>;
 
     /// Called at the end of every transfer that reached the controller, once
-    /// the block is disabled and can no longer interrupt.
+    /// its interrupt is disabled.
     fn finish(&mut self) {}
 }
 
@@ -108,6 +128,8 @@ pub struct ImxI2c<R, C, W = Poll> {
     clock: C,
     ifdr: u8,
     wait: W,
+    /// The last transfer left the block enabled.
+    enabled: bool,
 }
 
 impl<R: Regs, C: Clock> ImxI2c<R, C, Poll> {
@@ -126,6 +148,7 @@ impl<R: Regs, C: Clock, W: Wait> ImxI2c<R, C, W> {
             clock,
             ifdr,
             wait,
+            enabled: false,
         }
     }
 
@@ -207,11 +230,15 @@ impl<R: Regs, C: Clock, W: Wait> ImxI2c<R, C, W> {
     }
 
     fn start(&mut self, deadline: Instant) -> Result<(), BusError> {
-        self.regs.write(IFDR, self.ifdr);
-        self.clear_flags(I2SR_IIF | I2SR_IAL);
-        self.set_control(I2CR_IEN);
-        if let Some(t) = self.clock.now().checked_add(ENABLE_SETTLE) {
-            self.clock.sleep_until(t);
+        if self.enabled {
+            self.clear_flags(I2SR_IIF | I2SR_IAL);
+        } else {
+            self.regs.write(IFDR, self.ifdr);
+            self.clear_flags(I2SR_IIF | I2SR_IAL);
+            self.set_control(I2CR_IEN);
+            if let Some(t) = self.clock.now().checked_add(ENABLE_SETTLE) {
+                self.clock.sleep_until(t);
+            }
         }
         let control = self.control() | I2CR_MSTA;
         self.set_control(control);
@@ -222,8 +249,10 @@ impl<R: Regs, C: Clock, W: Wait> ImxI2c<R, C, W> {
         Ok(())
     }
 
-    /// Issues a stop if the controller still owns the bus, then disables it.
-    fn stop(&mut self) -> Result<(), BusError> {
+    /// Issues a stop if the controller still owns the bus. Leaves it enabled for
+    /// the next transfer if this one was `sound` and the bus is idle, and
+    /// disables it otherwise. Its interrupt is disabled either way.
+    fn stop(&mut self, sound: bool) -> Result<(), BusError> {
         let control = self.control();
         let mut result = Ok(());
         if control & I2CR_MSTA != 0 {
@@ -234,7 +263,8 @@ impl<R: Regs, C: Clock, W: Wait> ImxI2c<R, C, W> {
         // interrupt line up, and disabling the block need not lower it: in
         // QEMU's model the line then stays up until the next transfer.
         self.clear_flags(I2SR_IIF | I2SR_IAL);
-        self.set_control(0);
+        self.enabled = sound && result.is_ok();
+        self.set_control(if self.enabled { I2CR_IEN } else { 0 });
         result
     }
 
@@ -310,7 +340,8 @@ impl<R: Regs, C: Clock, W: Wait> I2c for ImxI2c<R, C, W> {
         let result = self
             .start(deadline)
             .and_then(|()| self.exchange(addr, write, read, deadline));
-        let stopped = self.stop();
+        // A chip that refuses a byte is no fault of the controller's or the bus.
+        let stopped = self.stop(matches!(result, Ok(()) | Err(BusError::Nak)));
         self.wait.finish();
         result.and(stopped)
     }
