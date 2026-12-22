@@ -6,8 +6,16 @@
 //!
 //! The I2C controller's domain has the first compare to itself, because the
 //! end of every transfer rests on it. The other clients share the second,
-//! with a deadline each (`sensor-deadlines`). The domain never blocks inside
-//! a call, so it can serve any number of them.
+//! with a deadline each. Each compare is the alarm of its own table of
+//! deadlines (`sensor-deadlines`). The domain never blocks inside a call, so it
+//! can serve any number of clients.
+//!
+//! It does not rely on the interrupt alone: each time it runs, it signals
+//! whatever the clock says is due. A match that is lost would otherwise leave a
+//! transfer that hangs on the bus for ever. QEMU's model of the timer loses one
+//! (seen with 10.0.11): it recomputes the next match whenever a compare's
+//! registers are written, and leaves out another compare that matches in that
+//! very tick.
 
 #![no_std]
 #![no_main]
@@ -25,7 +33,7 @@ use sel4_microkit::{
     Channel, ChannelSet, Handler, Infallible, MessageInfo, debug_println, memory_region_symbol,
     protection_domain, with_msg_regs,
 };
-use sensor_core::bus::{Clock, Instant};
+use sensor_core::bus::Instant;
 use sensor_deadlines::{Alarm, Deadlines};
 use sensor_imx_gpt::{Arm, CNT, Compare, ImxGpt, Regs};
 
@@ -35,12 +43,8 @@ use sensor_imx_gpt::{Arm, CNT, Compare, ImxGpt, Regs};
 /// tick was 333 ppm, 17 us over 50 ms, enough to signal a long sleep early.
 const MEASURE: Duration = Duration::from_millis(16);
 
-/// The compare of the I2C controller's domain.
-const BUS: Compare = Compare::One;
-/// The compare that the other clients share.
-const SHARED: Compare = Compare::Two;
-/// Their channels. A client's place here is its place in the table of
-/// deadlines.
+/// The channels of the clients other than the I2C controller's domain, which
+/// share a compare.
 const CLIENTS: [Channel; 5] = [
     TIMER_FROM_MATRIX,
     TIMER_FROM_BMP280,
@@ -88,72 +92,114 @@ fn init() -> HandlerImpl {
         }
     };
     HandlerImpl {
-        gpt: Timer(gpt),
+        gpt,
         clock,
         counting,
-        deadlines: Deadlines::new(),
+        bus: Alarmed::new([TIMER_FROM_I2C], Compare::One),
+        others: Alarmed::new(CLIENTS, Compare::Two),
     }
 }
 
-struct Timer(ImxGpt<Mmio>);
-
-impl Timer {
-    /// Interrupts on `c` once `at` has passed, `now` being the time. `false`
-    /// if the counter got there first.
-    fn arm(&mut self, c: Compare, at: Instant, now: Instant) -> bool {
-        let ticks = self.0.ticks_for(at.saturating_duration_since(now));
-        self.0.arm(c, ticks) == Arm::Armed
-    }
+/// Clients with a deadline each, and the compare that is their alarm.
+struct Alarmed<const N: usize> {
+    clients: [Channel; N],
+    compare: Compare,
+    deadlines: Deadlines<N>,
 }
 
-impl Alarm for Timer {
+struct Match<'a> {
+    gpt: &'a mut ImxGpt<Mmio>,
+    compare: Compare,
+}
+
+impl Alarm for Match<'_> {
     fn set(&mut self, at: Instant, now: Instant) -> bool {
-        self.arm(SHARED, at, now)
+        let ticks = self.gpt.ticks_for(at.saturating_duration_since(now));
+        self.gpt.arm(self.compare, ticks) == Arm::Armed
     }
 
     fn clear(&mut self) {
-        self.0.disarm(SHARED);
+        self.gpt.disarm(self.compare);
     }
 }
 
-fn signal(client: usize) {
-    CLIENTS[client].notify();
+impl<const N: usize> Alarmed<N> {
+    const fn new(clients: [Channel; N], compare: Compare) -> Self {
+        Alarmed {
+            clients,
+            compare,
+            deadlines: Deadlines::new(),
+        }
+    }
+
+    /// Serves `channel` if it is one of these clients': sets its deadline, or
+    /// drops it for `None`. `Some(false)` if the deadline has passed and no
+    /// signal will come.
+    fn serve(
+        &mut self,
+        channel: Channel,
+        deadline: Option<Instant>,
+        clock: &CounterClock,
+        gpt: &mut ImxGpt<Mmio>,
+    ) -> Option<bool> {
+        let client = self.clients.iter().position(|c| *c == channel)?;
+        let compare = self.compare;
+        let mut alarm = Match { gpt, compare };
+        let signal = |n: usize| self.clients[n].notify();
+        Some(match deadline {
+            Some(at) => self.deadlines.set(client, at, clock, &mut alarm, signal),
+            None => {
+                self.deadlines.cancel(client, clock, &mut alarm, signal);
+                true
+            }
+        })
+    }
+
+    /// Signals every client whose deadline has passed. `rang` if the compare
+    /// has matched and its flag has been taken.
+    fn look(&mut self, rang: bool, clock: &CounterClock, gpt: &mut ImxGpt<Mmio>) {
+        let compare = self.compare;
+        let mut alarm = Match { gpt, compare };
+        let signal = |n: usize| self.clients[n].notify();
+        if rang {
+            self.deadlines.alarmed(clock, &mut alarm, signal);
+        } else {
+            self.deadlines.catch_up(clock, &mut alarm, signal);
+        }
+    }
 }
 
 struct HandlerImpl {
-    gpt: Timer,
+    gpt: ImxGpt<Mmio>,
     clock: CounterClock,
     counting: bool,
-    deadlines: Deadlines<{ CLIENTS.len() }>,
+    bus: Alarmed<1>,
+    others: Alarmed<{ CLIENTS.len() }>,
 }
 
 impl HandlerImpl {
-    /// The bus's deadline, on its own compare.
-    fn set_bus(&mut self, deadline: Instant) -> bool {
-        let now = self.clock.now();
-        if deadline <= now {
-            self.gpt.0.disarm(BUS);
-            return false;
-        }
-        self.gpt.arm(BUS, deadline, now)
-    }
-
-    /// `None` in `client` is the I2C controller's domain. `false` if the
-    /// deadline has passed and no signal will come.
-    fn set(&mut self, client: Option<usize>, deadline: Instant) -> bool {
-        match client {
-            None => self.set_bus(deadline),
-            Some(n) => self
-                .deadlines
-                .set(n, deadline, &self.clock, &mut self.gpt, signal),
+    /// Sets the client's deadline, or drops it for `None`, and returns the
+    /// answer's label.
+    fn serve(&mut self, channel: Channel, deadline: Option<Instant>) -> u64 {
+        let (clock, gpt) = (&self.clock, &mut self.gpt);
+        let served = self
+            .bus
+            .serve(channel, deadline, clock, gpt)
+            .or_else(|| self.others.serve(channel, deadline, clock, gpt));
+        match served {
+            Some(true) => 0,
+            Some(false) => TIMEOUT_PASSED,
+            None => ERR_REQUEST,
         }
     }
 
-    fn cancel(&mut self, client: Option<usize>) {
-        match client {
-            None => self.gpt.0.disarm(BUS),
-            Some(n) => self.deadlines.cancel(n, &self.clock, &mut self.gpt, signal),
-        }
+    /// Signals whatever is due. After an interrupt, takes the matches first.
+    fn look(&mut self, interrupted: bool) {
+        let (clock, gpt) = (&self.clock, &mut self.gpt);
+        let rang = interrupted && gpt.take_expiry(self.bus.compare);
+        self.bus.look(rang, clock, gpt);
+        let rang = interrupted && gpt.take_expiry(self.others.compare);
+        self.others.look(rang, clock, gpt);
     }
 }
 
@@ -166,24 +212,12 @@ impl Handler for HandlerImpl {
         msg_info: MessageInfo,
     ) -> Result<MessageInfo, Self::Error> {
         fault::event(&[Fault::Stop, Fault::Spin]);
-        let client = CLIENTS.iter().position(|c| *c == channel);
-        if client.is_none() && channel != TIMER_FROM_I2C {
-            return Ok(MessageInfo::new(ERR_REQUEST, 0));
-        }
+        let ns = with_msg_regs(|mrs| mrs[0]) as i64;
+        self.look(false);
         let label = match (msg_info.label(), msg_info.count()) {
             (OP_TIMEOUT_SET, 1) if !self.counting => TIMER_STOPPED,
-            (OP_TIMEOUT_SET, 1) => {
-                let ns = with_msg_regs(|mrs| mrs[0]) as i64;
-                if self.set(client, Instant::from_nanos(ns)) {
-                    0
-                } else {
-                    TIMEOUT_PASSED
-                }
-            }
-            (OP_TIMEOUT_CANCEL, 0) => {
-                self.cancel(client);
-                0
-            }
+            (OP_TIMEOUT_SET, 1) => self.serve(channel, Some(Instant::from_nanos(ns))),
+            (OP_TIMEOUT_CANCEL, 0) => self.serve(channel, None),
             _ => ERR_REQUEST,
         };
         Ok(MessageInfo::new(label, 0))
@@ -194,12 +228,7 @@ impl Handler for HandlerImpl {
     /// acknowledgement, and a match after its check raises the line again.
     fn notified(&mut self, channels: ChannelSet) -> Result<(), Self::Error> {
         if channels.contains(TIMER_IRQ) {
-            if self.gpt.0.take_expiry(BUS) {
-                TIMER_FROM_I2C.notify();
-            }
-            if self.gpt.0.take_expiry(SHARED) {
-                self.deadlines.alarmed(&self.clock, &mut self.gpt, signal);
-            }
+            self.look(true);
             TIMER_IRQ.irq_ack().unwrap();
         }
         Ok(())

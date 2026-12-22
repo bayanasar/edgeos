@@ -98,6 +98,18 @@ impl<const N: usize> Deadlines<N> {
         self.settle(clock, alarm, signal);
     }
 
+    /// Signals the clients whose deadline has passed although the alarm has not
+    /// rung, and otherwise does nothing. A server that calls this whenever it
+    /// runs for another reason is late, but not for ever, if an alarm fails.
+    pub fn catch_up(
+        &mut self,
+        clock: &impl Clock,
+        alarm: &mut impl Alarm,
+        signal: impl FnMut(usize),
+    ) {
+        self.settle(clock, alarm, signal);
+    }
+
     /// Signals the clients whose deadline has passed, and sets the alarm to
     /// the earliest that has not.
     fn settle(
@@ -223,6 +235,13 @@ mod tests {
             });
         }
 
+        fn catch_up(&mut self) {
+            let (clock, signals) = (&self.clock, &mut self.signals);
+            self.deadlines.catch_up(clock, &mut self.alarm, |c| {
+                signals.push((c, clock.ns.get()))
+            });
+        }
+
         /// Lets the time pass until `end`, taking every alarm on the way.
         fn pass(&mut self, end: i64) {
             while let Some(t) = self.alarm.rings.filter(|t| *t <= end) {
@@ -319,6 +338,33 @@ mod tests {
         assert_eq!(b.alarm.rings, Some(20));
         b.cancel(1);
         assert_eq!(b.alarm.rings, None);
+    }
+
+    #[test]
+    fn a_deadline_whose_alarm_never_rang_is_signalled_at_the_next_look() {
+        let mut b = Bench::<2>::new(0, FAR);
+        assert!(b.set(0, 100) && b.set(1, 200));
+        b.alarm.rings = None;
+        b.pass(150);
+        assert_eq!(b.signals, []);
+        b.catch_up();
+        assert_eq!(b.signals, [(0, 150)]);
+        // The alarm is set again, for the other client.
+        b.pass(1000);
+        assert_eq!(b.signals, [(0, 150), (1, 200)]);
+    }
+
+    #[test]
+    fn a_look_before_any_deadline_changes_nothing() {
+        let mut b = Bench::<2>::new(0, FAR);
+        b.catch_up();
+        assert!(b.set(0, 100));
+        b.pass(99);
+        b.catch_up();
+        assert_eq!((&b.signals[..], b.alarm.sets), (&[][..], 1));
+        b.pass(1000);
+        b.catch_up();
+        assert_eq!(b.signals, [(0, 100)]);
     }
 
     /// The time can pass a deadline between the first look at the clock and
