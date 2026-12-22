@@ -23,10 +23,10 @@ use sensor_pcf8591::{Error, INPUTS, Pcf8591};
 const SENSOR_ID: u32 = 2;
 /// The module ties the reference to its 3.3 V supply.
 const VREF_MV: u16 = 3300;
-/// 100 samples, 20 ms apart, end before the consumer's 5 of the BMP280, half
-/// a second apart, so both sensors use the bus all that time.
-const SAMPLES: u32 = 100;
-const PERIOD: Duration = Duration::from_millis(20);
+/// 30 samples, 12 ms apart, end before the consumer's 5 of the BMP280, 100 ms
+/// apart, so both sensors use the bus all that time.
+const SAMPLES: u32 = 30;
+const PERIOD: Duration = Duration::from_millis(12);
 
 #[protection_domain]
 fn init() -> Never {

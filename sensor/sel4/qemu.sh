@@ -80,7 +80,7 @@ PY
             >> "$log" 2>&1 &
         qemu=$!
         while kill -0 $qemu 2>/dev/null && [ $summaries -gt \
-            "$(grep -acE "SENSOR_RESULT: .* of 5|PCF8591_RESULT: .* of 100" "$log")" ]; do
+            "$(grep -acE "SENSOR_RESULT: .* of 5|PCF8591_RESULT: .* of 30" "$log")" ]; do
             sleep 0.2
         done
         { kill $qemu && wait $qemu; } 2>/dev/null || true
@@ -133,29 +133,29 @@ check empty.log 'BMP280_SLEEPS: timer=0 early=0 spun=0' \
     'empty bus: no sleep, since the chip never answers'
 check two.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
     'both sensors: 5 samples of the BMP280'
-check two.log 'PCF8591_RESULT: samples=100 nak=0 timeout=0 other=0 of 100' \
-    'both sensors: 100 samples of the PCF8591 in the same time'
+check two.log 'PCF8591_RESULT: samples=30 nak=0 timeout=0 other=0 of 30' \
+    'both sensors: 30 samples of the PCF8591 in the same time'
 check two.log 'pressure 100526390e-3 Pa temperature 3106e-2 C' \
     'both sensors: the BMP280'"'"'s values are its own'
 check two.log 'PCF8591_CODES: .*\[(0, 0), (64, 64), (128, 128), (255, 255)\]' \
     'both sensors: so are the PCF8591'"'"'s, in every sample'
-check two.log 'I2C_WAITS: transfers=420 irq=0 expired=0 early=0 polled=0 ' \
-    'both sensors: 20 and 400 transfers ran'
+check two.log 'I2C_WAITS: transfers=140 irq=0 expired=0 early=0 polled=0 ' \
+    'both sensors: 20 and 120 transfers ran'
 check two-adc-missing.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
     'PCF8591 missing: still 5 samples of the BMP280, though every read of the PCF8591 hangs'
-check two-adc-missing.log 'PCF8591_RESULT: samples=0 nak=0 timeout=100 other=0 of 100' \
+check two-adc-missing.log 'PCF8591_RESULT: samples=0 nak=0 timeout=30 other=0 of 30' \
     'PCF8591 missing: its reads end in timeouts'
 check two-adc-missing.log 'I2C_WAITS: .* answered=[1-9]' \
     'PCF8591 missing: calls were answered while its transfers hung'
 check two-byte-time.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
     'both sensors, bytes that take 90 us: 5 samples of the BMP280'
-check two-byte-time.log 'PCF8591_RESULT: samples=100 nak=0 timeout=0 other=0 of 100' \
-    'both sensors, bytes that take 90 us: 100 samples of the PCF8591'
+check two-byte-time.log 'PCF8591_RESULT: samples=30 nak=0 timeout=0 other=0 of 30' \
+    'both sensors, bytes that take 90 us: 30 samples of the PCF8591'
 check two-byte-time.log 'PCF8591_CODES: .*\[(0, 0), (64, 64), (128, 128), (255, 255)\]' \
     'both sensors, bytes that take 90 us: the values are right'
 # 41 bytes to start the BMP280, 16 for each of its samples, 20 for each of the
 # PCF8591's.
-check two-byte-time.log 'I2C_WAITS: transfers=420 irq=2121 expired=0 ' \
+check two-byte-time.log 'I2C_WAITS: transfers=140 irq=721 expired=0 ' \
     'both sensors, bytes that take 90 us: the controller'"'"'s interrupt ended the wait for every byte'
 check two-byte-time.log 'I2C_WAITS: .* polled=0 answered=[1-9]' \
     'both sensors, bytes that take 90 us: calls were answered during transfers'

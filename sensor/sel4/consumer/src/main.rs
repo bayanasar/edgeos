@@ -14,7 +14,7 @@ use sensor_core::bus::Clock;
 use sensor_wire::{SAMPLE_WORDS, sample_from_words};
 
 const REQUESTS: u32 = 5;
-const INTERVAL: Duration = Duration::from_millis(500);
+const INTERVAL: Duration = Duration::from_millis(100);
 /// Bus error codes as [`pd_common::sample_status`] reports them.
 const NAK: u64 = 0x100 + 2;
 const TIMEOUT: u64 = 0x100 + 1;

@@ -90,11 +90,11 @@ There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
   clock overrules (`early`, after which it asks again), and sleeps spun to
   the end because the timer could not help (`spun`).
 - `pcf8591` runs `sensor-pcf8591` unchanged over the same `I2c`. It serves
-  no one: it wakes on the timer and samples, 100 times, 20 ms apart, so it
+  no one: it wakes on the timer and samples, 30 times, 12 ms apart, so it
   may block on its signals without owing anyone an answer. No domain takes
   its samples yet. It prints the lowest and highest code of each input and
-  `PCF8591_RESULT: samples=... nak=... timeout=... other=... of 100`.
-- `consumer` asks for 5 samples, 500 ms apart, and prints each with how
+  `PCF8591_RESULT: samples=... nak=... timeout=... other=... of 30`.
+- `consumer` asks for 5 samples, 100 ms apart, and prints each with how
   long it took. It spins between them: at the lowest priority it keeps no
   one else waiting. Then it asks `bmp280` for the counts. `bmp280` prints its
   own as `BMP280_SLEEPS: timer=... early=... spun=...`, fetches those of
@@ -241,19 +241,19 @@ free while the BMP280 domain waits.
 
 ## Result in QEMU with two clients of the bus (2026-12-22)
 
-With both sensors on the bus, the BMP280's 5 samples and the PCF8591's 100
-all arrive, with the values each model holds: `transfers=420`, 20 of the
+With both sensors on the bus, the BMP280's 5 samples and the PCF8591's 30
+all arrive, with the values each model holds: `transfers=140`, 20 of the
 BMP280 and 4 for each sample of the PCF8591. QEMU completes each byte at
 once, so none of these transfers waits.
 
 With the PCF8591 missing, its first transfer of each sample hangs until the
-domain ends it after 10 ms, 100 times, and the BMP280's 5 samples still
-arrive: `transfers=120 irq=0 expired=100 early=0 polled=0 answered=3`. The 3
+domain ends it after 10 ms, 30 times, and the BMP280's 5 samples still
+arrive: `transfers=50 irq=0 expired=30 early=0 polled=0 answered=7`. The 7
 calls came while a transfer of the other client was waiting.
 
 With bytes that take 90 us, both sensors again give all their samples:
-`transfers=420 irq=2121 expired=0`. 2121 is the number of bytes on the bus,
-so the controller's interrupt ended the wait for each. 14 calls came during a
+`transfers=140 irq=721 expired=0`. 721 is the number of bytes on the bus,
+so the controller's interrupt ended the wait for each. 16 calls came during a
 transfer of the other client and were answered then.
 
 ## Result in QEMU, with the BMP280 domain's sleeps on the timer (2026-11-08)
