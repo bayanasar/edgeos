@@ -1,0 +1,11 @@
+[package]
+name = "sensor-matrix"
+version = "0.1.0"
+description = "Samples of several sensors, each from a driver that is not trusted, as one time-aligned frame per period"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sensor-core = { path = "../core" }
+sensor-wire = { path = "../wire" }

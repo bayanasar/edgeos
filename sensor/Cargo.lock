@@ -106,6 +106,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensor-matrix"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+ "sensor-wire",
+]
+
+[[package]]
 name = "sensor-mpu6050"
 version = "0.1.0"
 dependencies = [
