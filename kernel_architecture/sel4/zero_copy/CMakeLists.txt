@@ -32,6 +32,9 @@ sel4_libs_import_libraries()
 # The client runs in its own address space; the root task loads it from a
 # CPIO archive linked into its image.
 add_executable(zc_client EXCLUDE_FROM_ALL src/client.c)
+if(ZC_TAKE_BACK)
+    target_compile_definitions(zc_client PRIVATE ZC_TAKE_BACK)
+endif()
 target_link_libraries(zc_client PUBLIC sel4_autoconf muslc sel4 sel4runtime sel4muslcsys utils)
 target_compile_options(zc_client PRIVATE -Wall -Werror)
 
@@ -39,6 +42,10 @@ include(cpio)
 MakeCPIO(archive.o "$<TARGET_FILE:zc_client>")
 
 add_executable(zero_copy src/manager.c archive.o)
+if(ZC_TAKE_BACK)
+    target_sources(zero_copy PRIVATE src/cross_core.c)
+    target_compile_definitions(zero_copy PRIVATE ZC_TAKE_BACK)
+endif()
 target_link_libraries(
     zero_copy
     PUBLIC

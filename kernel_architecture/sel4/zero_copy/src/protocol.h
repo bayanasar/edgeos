@@ -22,7 +22,30 @@ enum {
     CMD_PROBE_WRITE = 12, /* write one byte at the address */
     CMD_PROBE_READ = 13,  /* read one byte at the address */
     CMD_HOLD = 14,        /* keep reading the first byte; answer only once it changes */
+
+    /* Step 5 only: use every 4 KiB page of the buffer, as struct zc_page says. */
+    CMD_TOUCH = 15,        /* read each page once */
+    CMD_KEEP_READING = 16, /* read the pages in a loop */
+    CMD_KEEP_WRITING = 17, /* write them in a loop */
+    CMD_KEEP_CALLING = 18, /* read them in a loop, with a system call before every read */
 };
+
+/*
+ * The start of each 4 KiB page of a step 5 buffer. A client that keeps using a
+ * buffer answers only when it reads a sign other than 0, and answers with that
+ * sign. The two words are in different cache lines.
+ */
+struct zc_page {
+    volatile uint64_t written; /* the writer's lap count */
+    uint64_t pad[15];
+    volatile uint64_t sign;
+};
+
+#define ZC_PAGE_BYTES 4096u
+/* The manager writes this once a revoke has returned: nobody else may read it. */
+#define ZC_REVOKED 0x5245564fu
+/* On the page that a faulted client goes on with. */
+#define ZC_STOP 0x53544f50u
 
 /* The pattern a producer writes for a sequence number. */
 static inline uint8_t zc_pattern(uint32_t seq, size_t i)

@@ -12,6 +12,32 @@
 
 #include "protocol.h"
 
+#ifdef ZC_TAKE_BACK
+/*
+ * Uses the buffer in a loop, and answers only with a sign. `laps`, on a page of
+ * its own that the client keeps, tells the manager how far the loop has come.
+ */
+static uint32_t keep_using(seL4_Word cmd, volatile uint8_t *buf, size_t len,
+                           volatile uint64_t *laps)
+{
+    for (uint64_t lap = 1;; lap++) {
+        for (size_t i = 0; i < len; i += ZC_PAGE_BYTES) {
+            struct zc_page *page = (struct zc_page *)(uintptr_t)(buf + i);
+            if (cmd == CMD_KEEP_WRITING) {
+                page->written = lap;
+            } else if (cmd == CMD_KEEP_CALLING) {
+                seL4_Yield();
+            }
+            uint32_t sign = page->sign;
+            if (sign != 0) {
+                return sign;
+            }
+        }
+        *laps = lap;
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     seL4_CPtr ep = (seL4_CPtr)strtoul(argv[0], NULL, 10);
@@ -49,6 +75,18 @@ int main(int argc, char **argv)
             sum = now;
             break;
         }
+#ifdef ZC_TAKE_BACK
+        case CMD_TOUCH:
+            for (size_t i = 0; i < len; i += ZC_PAGE_BYTES) {
+                sum += buf[i];
+            }
+            break;
+        case CMD_KEEP_READING:
+        case CMD_KEEP_WRITING:
+        case CMD_KEEP_CALLING:
+            sum = keep_using(cmd, buf, len, (volatile uint64_t *)seL4_GetMR(3));
+            break;
+#endif
         default:
             break;
         }

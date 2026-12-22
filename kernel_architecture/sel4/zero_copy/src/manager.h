@@ -14,7 +14,7 @@
 /* A 1 GiB page-table entry (Sv39 top level, AArch64 level 1) that nothing else uses. */
 #define BUF_VADDR  0x2000000000ul
 
-/* Step 3 uses the next two 2 MiB regions; clients reserve all three. */
+/* From step 3 on, the next two 2 MiB regions; clients reserve all three and one more. */
 #define COST_VADDR  (BUF_VADDR + BIT(21))      /* buffers of 4 KiB frames */
 #define LARGE_VADDR (BUF_VADDR + 2 * BIT(21))  /* a buffer of one 2 MiB frame */
 #define CLIENT_RESERVED BIT(23)
@@ -28,6 +28,16 @@
 #define COST_HANDOFFS 64
 #else
 #error "step 3 needs KernelBenchmarks track_kernel_entries or KernelArmExportVCNTUser"
+#endif
+
+/* The manager runs on core 0. With more cores, no client shares one with it. */
+#define CORES CONFIG_MAX_NUM_NODES
+#if CORES > 1
+#define PRODUCER_CORE 1
+#define CONSUMER_CORE (CORES > 2 ? 2 : 1)
+#else
+#define PRODUCER_CORE 0
+#define CONSUMER_CORE 0
 #endif
 
 typedef struct {
@@ -74,7 +84,7 @@ typedef struct {
     uint64_t t_copy;   /* copier: the copy */
 } tally_t;
 
-/* The buffer sizes that step 3 measures. */
+/* The buffer sizes that steps 3 and 5 measure. */
 extern const struct size {
     int frames;
     seL4_Word bits;
@@ -86,7 +96,7 @@ extern vspace_t vspace;
 
 void check(bool ok, const char *what);
 frame_t new_frame(seL4_Word bits);
-void spawn(client_t *c);
+void spawn(client_t *c, seL4_Word core);
 
 cspacepath_t grant(frame_t *f, client_t *c, seL4_Word va, seL4_CapRights_t rights);
 int revoke(frame_t *f);
@@ -129,3 +139,6 @@ static inline uint64_t stamp(void)
     return 0;
 }
 #endif
+
+/* Step 5, in cross_core.c. */
+void cross_core(client_t *producer, client_t *consumer);

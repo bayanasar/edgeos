@@ -12,7 +12,8 @@ cmake_minimum_required(VERSION 3.16.0)
 # Staged at <workspace>/projects/zero_copy inside a pinned seL4test tree.
 set(project_dir "${CMAKE_CURRENT_LIST_DIR}/../..")
 file(GLOB project_modules ${project_dir}/projects/*)
-list(APPEND CMAKE_MODULE_PATH ${project_dir}/kernel ${project_dir}/tools/seL4/cmake-tool/helpers/
+set(ZC_KERNEL_DIR "${project_dir}/kernel" CACHE PATH "The seL4 kernel's source tree")
+list(APPEND CMAKE_MODULE_PATH ${ZC_KERNEL_DIR} ${project_dir}/tools/seL4/cmake-tool/helpers/
      ${project_dir}/tools/seL4/elfloader-tool/ ${project_modules})
 set(OPENSBI_PATH "${project_dir}/tools/opensbi" CACHE STRING "OpenSBI Folder location")
 set(SEL4_CONFIG_DEFAULT_ADVANCED ON)
@@ -31,7 +32,18 @@ correct_platform_strings()
 find_package(seL4 REQUIRED)
 sel4_configure_platform_settings()
 
-set(KernelMaxNumNodes 1 CACHE STRING "" FORCE)
+# Step 5, the take-back across cores, comes with the second core. On one core it can be asked
+# for, to have the same measurement there.
+set(ZC_CORES 1 CACHE STRING "Cores the kernel boots")
+option(ZC_TAKE_BACK "Build step 5" OFF)
+if(ZC_CORES GREATER 1)
+    set(ZC_TAKE_BACK ON CACHE BOOL "" FORCE)
+endif()
+set(KernelMaxNumNodes ${ZC_CORES} CACHE STRING "" FORCE)
+if(ZC_TAKE_BACK)
+    # Step 5 has a client on every core, and loading each one takes slots.
+    set(KernelRootCNodeSizeBits 14 CACHE STRING "" FORCE)
+endif()
 set(KernelIsMCS OFF CACHE BOOL "" FORCE)
 if(PLATFORM STREQUAL "qemu-riscv-virt")
     set(SIMULATION ON CACHE BOOL "" FORCE)

@@ -58,7 +58,7 @@
 #define DEADLINE_NS 100000000ull
 
 #define ALLOCATOR_STATIC_POOL_SIZE (BIT(seL4_PageBits) * 40)
-#define ALLOCATOR_VIRTUAL_POOL_SIZE (BIT(seL4_PageBits) * 400)
+#define ALLOCATOR_VIRTUAL_POOL_SIZE (BIT(seL4_PageBits) * 400 * CORES)
 
 static char allocator_mem_pool[ALLOCATOR_STATIC_POOL_SIZE];
 static sel4utils_alloc_data_t vspace_data;
@@ -302,12 +302,16 @@ static uint32_t expected_sum(uint32_t seq)
     return expected_sum_len(seq, BUF_LEN);
 }
 
-void spawn(client_t *c)
+/* Starts a client on `core`; the manager runs on core 0. */
+void spawn(client_t *c, seL4_Word core)
 {
     sel4utils_process_config_t config = process_config_default_simple(&simple, "zc_client",
                                                                       seL4_MaxPrio - 1);
     ZF_LOGF_IF(sel4utils_configure_process_custom(&c->proc, &vka, &vspace, config), "client");
     c->ep = c->proc.fault_endpoint.cptr;
+#if CORES > 1
+    ZF_LOGF_IF(seL4_TCB_SetAffinity(c->proc.thread.tcb.cptr, core), "affinity");
+#endif
     seL4_CPtr ep_slot = sel4utils_copy_cap_to_process(&c->proc, &vka, c->ep);
     ZF_LOGF_IF(vka_cspace_alloc_path(&vka, &c->reply), "reply slot");
 
@@ -800,9 +804,15 @@ static void report(tally_t t[SCHEMES][SIZES])
         c[z] = t[COPIER][z].t_copy;
     }
     check(timed, "the counter runs: every window took time");
-    check(e[1] > e[0] && e[1] > e[2],
-          "the enforced cost follows frames, not bytes: 16 small frames cost more than one of either size");
-    check(c[0] < c[1] && c[1] < c[2], "the copy follows bytes: 4 KiB < 64 KiB < 2 MiB");
+    if (CORES == 1) {
+        /*
+         * More cores wait for each other's interrupts, which can take any time at all in QEMU on a
+         * busy host, so there the order is only printed.
+         */
+        check(e[1] > e[0] && e[1] > e[2],
+              "the enforced cost follows frames, not bytes: 16 small frames cost more than one of either size");
+        check(c[0] < c[1] && c[1] < c[2], "the copy follows bytes: 4 KiB < 64 KiB < 2 MiB");
+    }
 }
 #endif
 
@@ -977,14 +987,14 @@ int main(void)
     quarantine = new_frame(seL4_PageBits);
 
     client_t producer, consumer;
-    spawn(&producer);
+    spawn(&producer, PRODUCER_CORE);
     answer_t a = wait_for(&producer);
     check(!a.fault && a.label == OP_READY, "the producer starts in its own address space");
 
     frame_t buf = new_frame(seL4_PageBits);
     single_client(&producer, &buf);
 
-    spawn(&consumer);
+    spawn(&consumer, CONSUMER_CORE);
     a = wait_for(&consumer);
     check(!a.fault && a.label == OP_READY, "the consumer starts in its own address space");
 
@@ -998,6 +1008,10 @@ int main(void)
     deadlines(&producer, &consumer);
 #else
     printf("step 4 not built: its timer is QEMU virt's goldfish RTC\n");
+#endif
+
+#ifdef ZC_TAKE_BACK
+    cross_core(&producer, &consumer);
 #endif
 
     printf("Zero copy: %d/%d checks passed\n", checks_passed, checks_run);
