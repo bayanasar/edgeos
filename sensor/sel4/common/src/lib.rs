@@ -9,6 +9,7 @@
 
 use core::arch::asm;
 use core::cell::Cell;
+use core::fmt;
 
 use sel4_microkit::{Channel, MessageInfo, with_msg_regs, with_msg_regs_mut};
 use sensor_bmp280::Error;
@@ -51,14 +52,13 @@ pub const PCF8591_TO_TIMER: Channel = Channel::new(1);
 /// Label of a request for one sample; the reply's label is
 /// [`sample_status`].
 pub const OP_READ_SAMPLE: u64 = 1;
-/// Label of a request that the controller's domain print how its waits have
-/// ended (`I2C_WAITS:`), beside `sensor-wire`'s [`I2C_SUBMIT`] and
-/// [`I2C_COLLECT`]; the reply is empty. Printing at 115200 baud takes about
-/// 87 us a character, so it is asked for once, after the timed requests, not
-/// done in each transfer.
-pub const OP_I2C_REPORT: u64 = 3;
-/// Label of a request that the BMP280 domain pass [`OP_I2C_REPORT`] on to the
-/// controller's domain; the reply is empty.
+/// Label of an empty request for the [`I2cCounts`] of the controller's domain,
+/// beside `sensor-wire`'s [`I2C_SUBMIT`] and [`I2C_COLLECT`]. The domain does
+/// not print them itself: at 115200 baud a character takes about 87 us, so
+/// each line would keep every client and the bus waiting for milliseconds.
+pub const OP_I2C_COUNTS: u64 = 3;
+/// Label of a request that the BMP280 domain print how its sleeps ended and
+/// the counts of the controller's domain; the reply is empty.
 pub const OP_REPORT: u64 = 2;
 /// Label of a request for a signal at a deadline, in nanoseconds of
 /// [`CounterClock`] in the first word. It replaces any earlier deadline.
@@ -189,6 +189,83 @@ impl I2c for I2cClient {
             with_msg_regs(|mrs| unpack(&mrs[..need], read));
             return Ok(());
         }
+    }
+}
+
+impl I2cClient {
+    /// How the transfers of all clients so far have gone. `None` if the domain
+    /// does not say.
+    pub fn counts(&self) -> Option<I2cCounts> {
+        let reply = self.channel.pp_call(MessageInfo::new(OP_I2C_COUNTS, 0));
+        if reply.label() != 0 || reply.count() != I2cCounts::WORDS {
+            return None;
+        }
+        with_msg_regs(|mrs| I2cCounts::from_words(&mrs[..I2cCounts::WORDS]))
+    }
+}
+
+/// How many transfers the controller's domain ran, how each wait for a byte
+/// ended, and how often the timer woke one early, so a run shows which path it
+/// took. A byte that completed before the driver looked at the status is not
+/// waited for, and not counted.
+#[derive(Default, Clone, Copy)]
+pub struct I2cCounts {
+    pub transfers: u32,
+    /// Woken by the controller's interrupt.
+    pub irq: u32,
+    /// Ended in a timeout, the deadline passed by the counter clock: woken by
+    /// the timer's signal, or, if the domain was held up, started after the
+    /// deadline.
+    pub expired: u32,
+    /// Woken by the timer's signal with the deadline still ahead by the
+    /// counter clock: a signal a little early, or one left from a deadline
+    /// already cancelled. The clock overrules it, and the wait goes on. A
+    /// signal that comes with the controller's interrupt is neither: the
+    /// interrupt ends the wait.
+    pub early: u32,
+    /// Returned without blocking, for the driver to poll, because the timer
+    /// could not help.
+    pub polled: u32,
+    /// Calls answered while a transfer waited for a byte.
+    pub answered: u32,
+}
+
+impl I2cCounts {
+    pub const WORDS: usize = 6;
+
+    pub fn to_words(self) -> [u64; Self::WORDS] {
+        [
+            self.transfers,
+            self.irq,
+            self.expired,
+            self.early,
+            self.polled,
+            self.answered,
+        ]
+        .map(u64::from)
+    }
+
+    fn from_words(words: &[u64]) -> Option<Self> {
+        let words: [u64; Self::WORDS] = words.try_into().ok()?;
+        let [transfers, irq, expired, early, polled, answered] = words.map(|w| w as u32);
+        Some(I2cCounts {
+            transfers,
+            irq,
+            expired,
+            early,
+            polled,
+            answered,
+        })
+    }
+}
+
+impl fmt::Display for I2cCounts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "transfers={} irq={} expired={} early={} polled={} answered={}",
+            self.transfers, self.irq, self.expired, self.early, self.polled, self.answered
+        )
     }
 }
 

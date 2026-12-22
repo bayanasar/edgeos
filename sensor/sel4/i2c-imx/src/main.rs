@@ -23,8 +23,8 @@ use core::ptr::NonNull;
 use core::time::Duration;
 
 use pd_common::{
-    CounterClock, I2C_FROM_BMP280, I2C_FROM_PCF8591, I2C_IRQ, I2C_TO_TIMER, OP_I2C_REPORT, Timeout,
-    TimerClient,
+    CounterClock, I2C_FROM_BMP280, I2C_FROM_PCF8591, I2C_IRQ, I2C_TO_TIMER, I2cCounts,
+    OP_I2C_COUNTS, Timeout, TimerClient,
 };
 use sel4_microkit::ipc::{self, Event};
 use sel4_microkit::{
@@ -52,7 +52,7 @@ const TRANSFER_CAP: Duration = Duration::from_millis(10);
 /// share it.
 struct Desk {
     queue: RefCell<Queue<{ CLIENTS.len() }>>,
-    counts: Cell<Counts>,
+    counts: Cell<I2cCounts>,
 }
 
 impl Desk {
@@ -63,9 +63,10 @@ impl Desk {
             return MessageInfo::new(I2C_UNKNOWN, 0);
         };
         let n = message.count();
-        if message.label() == OP_I2C_REPORT && n == 0 {
-            self.report();
-            return MessageInfo::new(0, 0);
+        if message.label() == OP_I2C_COUNTS && n == 0 {
+            let words = self.counts.get().to_words();
+            with_msg_regs_mut(|mrs| mrs[..words.len()].copy_from_slice(&words));
+            return MessageInfo::new(0, words.len());
         }
         let mut words = [0u64; REPLY_WORDS];
         let mut queue = self.queue.borrow_mut();
@@ -76,24 +77,10 @@ impl Desk {
         MessageInfo::new(reply.label, k)
     }
 
-    fn count(&self, f: impl FnOnce(&mut Counts)) {
+    fn count(&self, f: impl FnOnce(&mut I2cCounts)) {
         let mut counts = self.counts.get();
         f(&mut counts);
         self.counts.set(counts);
-    }
-
-    /// Prints the transfers so far and how their waits ended.
-    fn report(&self) {
-        let c = self.counts.get();
-        debug_println!(
-            "I2C_WAITS: transfers={} irq={} expired={} early={} polled={} answered={}",
-            c.transfers,
-            c.irq,
-            c.expired,
-            c.early,
-            c.polled,
-            c.answered
-        );
     }
 }
 
@@ -125,32 +112,6 @@ enum Deadline {
     /// The timer does not count. The timer's domain decides that once, at
     /// its start, so the driver polls from then on without asking again.
     Stopped,
-}
-
-/// How many transfers ran, how each wait for a byte ended, and how often the
-/// timer woke one early, so a run shows which path it took. A byte that
-/// completed before the driver looked at the status is not waited for, and
-/// not counted.
-#[derive(Default, Clone, Copy)]
-struct Counts {
-    transfers: u32,
-    /// Woken by the controller's interrupt.
-    irq: u32,
-    /// Ended in a timeout, the deadline passed by the counter clock: woken by
-    /// the timer's signal, or, if the domain was held up, started after the
-    /// deadline.
-    expired: u32,
-    /// Woken by the timer's signal with the deadline still ahead by the
-    /// counter clock: a signal a little early, or one left from a deadline
-    /// already cancelled. The clock overrules it, and the wait goes on. A
-    /// signal that comes with the controller's interrupt is neither: the
-    /// interrupt ends the wait.
-    early: u32,
-    /// Returned without blocking, for the driver to poll, because the timer
-    /// could not help.
-    polled: u32,
-    /// Calls answered while a transfer waited for a byte.
-    answered: u32,
 }
 
 impl IrqWait<'_> {
@@ -269,7 +230,7 @@ fn init() -> Never {
     let regs = byte_time::HideCompletion::new(regs);
     let desk = Desk {
         queue: RefCell::new(Queue::new()),
-        counts: Cell::new(Counts::default()),
+        counts: Cell::new(I2cCounts::default()),
     };
     let wait = IrqWait {
         timer: TimerClient::new(I2C_TO_TIMER),

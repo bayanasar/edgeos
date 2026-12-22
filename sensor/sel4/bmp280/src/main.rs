@@ -8,8 +8,8 @@
 #![no_main]
 
 use pd_common::{
-    BMP280_FROM_CONSUMER, BMP280_TO_I2C, BMP280_TO_TIMER, ERR_REQUEST, I2cClient, OP_I2C_REPORT,
-    OP_READ_SAMPLE, OP_REPORT, TimerClient, TimerClock, sample_status,
+    BMP280_FROM_CONSUMER, BMP280_TO_I2C, BMP280_TO_TIMER, ERR_REQUEST, I2cClient, OP_READ_SAMPLE,
+    OP_REPORT, TimerClient, TimerClock, sample_status,
 };
 use sel4_microkit::{
     Channel, ChannelSet, Handler, Infallible, MessageInfo, debug_println, protection_domain,
@@ -43,7 +43,8 @@ struct HandlerImpl {
 }
 
 impl HandlerImpl {
-    /// Prints how the sleeps so far have ended.
+    /// Prints how the sleeps so far have ended, and the counts of the
+    /// controller's domain.
     fn report(&self) {
         let s = self.clock.sleeps();
         debug_println!(
@@ -52,6 +53,9 @@ impl HandlerImpl {
             s.early,
             s.spun
         );
+        if let Some(counts) = I2cClient::new(BMP280_TO_I2C).counts() {
+            debug_println!("I2C_WAITS: {counts}");
+        }
     }
 }
 
@@ -70,8 +74,7 @@ impl Handler for HandlerImpl {
             OP_READ_SAMPLE => {}
             OP_REPORT => {
                 self.report();
-                let reply = BMP280_TO_I2C.pp_call(MessageInfo::new(OP_I2C_REPORT, 0));
-                return Ok(MessageInfo::new(reply.label(), 0));
+                return Ok(MessageInfo::new(0, 0));
             }
             _ => return Ok(MessageInfo::new(ERR_REQUEST, 0)),
         }

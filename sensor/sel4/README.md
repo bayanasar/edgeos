@@ -16,7 +16,7 @@ There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
 |---|---|---|---|
 | `timer` | 254 | GPT1's register page at `0x302d0000`, uncached, and its interrupt (SPI 55) | nothing |
 | `i2c_imx` | 253 | I2C4's register page at `0x30a50000`, uncached, and its interrupt (SPI 38) | `timer`, to set and cancel a deadline |
-| `bmp280` | 200 | no device | `i2c_imx`, twice per transfer, and once to pass on the request for counts; `timer`, to set the end of each sleep |
+| `bmp280` | 200 | no device | `i2c_imx`, twice per transfer, and once for its counts; `timer`, to set the end of each sleep |
 | `pcf8591`, in `two-sensors.system` | 200 | no device | `i2c_imx`, twice per transfer; `timer`, to set the end of each sleep |
 | `consumer` | 100 | nothing | `bmp280`, once per sample, and once for the counts of `bmp280` and `i2c_imx` |
 
@@ -94,14 +94,16 @@ There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
   `PCF8591_RESULT: samples=... nak=... timeout=... other=... of 100`.
 - `consumer` asks for 5 samples, 500 ms apart, and prints each with how
   long it took. It spins between them: at the lowest priority it keeps no
-  one else waiting. Then it asks `bmp280` for the counts, which `bmp280`
-  prints as `BMP280_SLEEPS: timer=... early=... spun=...` and passes on to
-  `i2c_imx`, which prints
-  `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`;
-  and it prints a summary:
+  one else waiting. Then it asks `bmp280` for the counts. `bmp280` prints its
+  own as `BMP280_SLEEPS: timer=... early=... spun=...`, fetches those of
+  `i2c_imx` and prints them as
+  `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`.
+  `consumer` then prints a summary:
   `SENSOR_RESULT: samples=... nak=... timeout=... other=... of 5`.
-  The counts wait until the end because a line at 115200 baud takes about
-  4 ms to print, which would swamp the timing of a transfer.
+  The counts wait until the end because a line at 115200 baud takes
+  milliseconds to print, which would swamp the timing of a transfer. For the
+  same reason `i2c_imx` hands its counts out and never prints in a call: every
+  client would wait for the line.
 
 A sample is 128 bytes, 16 message words, and is copied, not lent: for
 buffers this small a copy costs less than granting and revoking a frame.
