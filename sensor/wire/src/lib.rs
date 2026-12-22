@@ -4,9 +4,10 @@
 //!
 //! A [`Sample`] is copied whole into [`SAMPLE_WORDS`] words: its fields,
 //! little-endian, at the byte offsets of its `repr(C)` layout. An I2C request
-//! writes at most [`MAX_WRITE`] bytes and reads at most [`MAX_READ`]; its
-//! status travels as the message label. Decoding checks every length and
-//! does not trust the sender.
+//! writes at most [`MAX_WRITE`] bytes and reads at most [`MAX_READ`]. A client
+//! submits it with [`I2C_SUBMIT`] and fetches how it ended with
+//! [`I2C_COLLECT`]; the status travels as the reply's label. Decoding checks
+//! every length and does not trust the sender.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -21,6 +22,25 @@ pub const MAX_READ: usize = 32;
 pub const REQUEST_WORDS: usize = 2 + MAX_WRITE / 8;
 /// The largest reply: the bytes read.
 pub const REPLY_WORDS: usize = MAX_READ / 8;
+
+/// Label of a request to queue the transfer its words describe. The reply's
+/// label is 0 once it is queued, [`I2C_BUSY`], or a [`status_label`] if the
+/// request is malformed. The server signals the client when the transfer has
+/// ended.
+pub const I2C_SUBMIT: u64 = 1;
+/// Label of an empty request for the result of the client's last transfer.
+/// The reply's label is its [`status_label`], with the bytes read after it,
+/// or [`I2C_PENDING`] or [`I2C_NONE`].
+pub const I2C_COLLECT: u64 = 2;
+/// Reply label: the client's last transfer has not ended, so this one was not
+/// queued.
+pub const I2C_BUSY: u64 = 0x10;
+/// Reply label: the transfer has not ended yet.
+pub const I2C_PENDING: u64 = 0x11;
+/// Reply label: there is no transfer, or its result was already collected.
+pub const I2C_NONE: u64 = 0x12;
+/// Reply label: the server knows no such request.
+pub const I2C_UNKNOWN: u64 = 0xffff;
 
 /// Words needed for `n` bytes.
 pub const fn words_for(n: usize) -> usize {

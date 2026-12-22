@@ -1,0 +1,11 @@
+[package]
+name = "sensor-i2c-queue"
+version = "0.1.0"
+description = "One I2C bus shared by several clients: a request slot for each, served round robin"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sensor-core = { path = "../core" }
+sensor-wire = { path = "../wire" }

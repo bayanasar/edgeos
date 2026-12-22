@@ -60,6 +60,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensor-i2c-queue"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+ "sensor-wire",
+]
+
+[[package]]
 name = "sensor-imx-gpt"
 version = "0.1.0"
 dependencies = [
