@@ -227,6 +227,11 @@ check_faults() {
             'F\{7\}S\{4\}-\{14\} age .* us' "$fresh, $chip"
     done
     frames i2c-stuck.log i2c-stuck 'F\{9\}S\{4\}-\{12\} age .* us' "$ends" "$fresh, $chip"
+    # Each try ends in an error that its driver is told of, so it tries again.
+    for name in bmp280 pcf8591; do
+        check i2c-stuck.log "$name: no sample: Bus(Timeout)" "i2c-stuck: the $name driver is told"
+        check i2c-stuck.log "$name: samples=2[7-9] refused=0 " "i2c-stuck: the $name driver goes on trying"
+    done
 
     # The controller's interrupt line stays up. The bus does without it.
     frames i2c-line.log i2c-line "$fresh, $air" "$fresh, $volts" "$fresh, $chip"

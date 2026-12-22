@@ -268,6 +268,10 @@ frame is left out, and each reaches `consumer` within 0.2 ms of its time, but
 for the two in which `consumer` floods too: 0.9 ms alone, 2.0 ms with all
 three drivers.
 
+In `i2c-stuck` each try ends in an error (`no sample: Bus(Timeout)`), so both
+drivers go on trying. Were the wait for the bus without a limit, `i2c_imx`
+would spin within its budget for ever and never answer them again.
+
 When `consumer` crashes or never blocks again (`consumer-stops`,
 `consumer-spins`), the drivers go on and their pushes are taken. When `timer`
 does (`timer-stops`, `timer-spins`), nothing is printed any more: every wait in
