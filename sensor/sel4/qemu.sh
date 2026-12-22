@@ -48,16 +48,25 @@ regs[0x88:0xA0] = bytes.fromhex("906d6e6332004d90c0d5d00b311bc8fff9ff8c3cf8c6701
 regs[0xF7:0xFD] = bytes.fromhex("551600868c00")
 open("bmp280-regs.bin", "wb").write(regs)
 PY
-    run() {
+    run() { # log qemu-option...
+        log=$1; shift
+        : > "$log"
         timeout 60 qemu-system-aarch64 -M imx8mp-evk -m 6G -display none -monitor none \
             -serial null -serial null -serial stdio \
             -kernel gic-shim.uimg -dtb memory.dtb \
-            -device loader,file=/work/out/sensor.img,addr=0x41000000,force-raw=on "$@" || true
+            -device loader,file=/work/out/sensor.img,addr=0x41000000,force-raw=on "$@" \
+            >> "$log" 2>&1 &
+        qemu=$!
+        # The summary is the last line printed; its end shows that all of it is there.
+        while kill -0 $qemu 2>/dev/null && ! grep -aq "SENSOR_RESULT: .* of 5" "$log"; do
+            sleep 0.2
+        done
+        { kill $qemu && wait $qemu; } 2>/dev/null || true
     }
-    run > empty.log 2>&1
-    run -drive if=none,id=bmp,file=bmp280-regs.bin,format=raw \
-        -device at24c-eeprom,bus=i2c-bus.3,address=0x76,rom-size=512,address-size=1,drive=bmp \
-        > bmp280.log 2>&1
+    run empty.log &
+    run bmp280.log -drive if=none,id=bmp,file=bmp280-regs.bin,format=raw \
+        -device at24c-eeprom,bus=i2c-bus.3,address=0x76,rom-size=512,address-size=1,drive=bmp &
+    wait
 '
 
 check() { # log pattern what
