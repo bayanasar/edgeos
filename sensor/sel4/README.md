@@ -5,7 +5,7 @@ sensor drivers, a domain that makes time-aligned frames of their samples and a
 consumer of the frames, each in a Microkit protection domain of its own, for
 the Advantech RSB-3720 (NXP i.MX 8M Plus).
 
-Status: a frame every 100 ms from one to three sensors; passes in QEMU's imx8mp-evk (`qemu.sh`). On the board a BMP280 was sampled before `i2c_imx` took transfers by submit, signal and collect, and before there were frames; since then the images have run in QEMU only · Updated: 2026-12-22
+Status: a frame every 100 ms from one to three sensors; passes in QEMU's imx8mp-evk (`qemu.sh`) and on the board, there also with a domain that goes wrong · Updated: 2026-12-22
 
 There are three images. `rsb3720.system` has one sensor, the BMP280, and makes
 `sensor.img`. `two-sensors.system` adds a PCF8591 on the same bus and makes
@@ -413,14 +413,49 @@ I2C4 reaches header UIO2: pin 16 SDA, 18 SCL, 19 3.3 V, 20 GND (RSB-3720
 user manual, ed. 1, section 2.4.2.20).
 
 `tmu` needs the thermal unit clocked, and is presumed to hang the chip if it is
-not. Nobody has looked at how U-Boot leaves it. Its clock gate is at the
-address below (from Linux's `clk-imx8mp.c`), and bit 7 of the second register
-says whether the calibration was loaded:
+not. The board's U-Boot 2020.04 leaves it clocked, enabled and calibrated. Its
+clock gate is at the address below (from Linux's `clk-imx8mp.c`), and bit 7 of
+the second register says whether the calibration was loaded:
 
 ```
-u-boot=> md.l 0x30384620 1      # thermal unit's gate
-u-boot=> md.l 0x3026003c 1      # TRIM, only if the gate is on
+u-boot=> md.l 0x30384620 1      # thermal unit's gate: 0x00000003, on
+u-boot=> md.l 0x3026003c 1      # TRIM, only if the gate is on: 0x00000080
 ```
+
+`build.sh board-faults` makes `matrix.img` with a domain that goes wrong, as for
+QEMU but without its two features `byte-time` and `stand-in`: the images of
+`board-faults.txt`, in `out/board-faults`. `build.sh meter` makes the images
+that measure (What calls cost), in `out/meter`.
+
+## Result on the board with frames (2026-12-22)
+
+`matrix.img`, 3 boots of 3 good. Each reported 7 times 25 frames: all three slots
+fresh in every one but the first, which closes before the drivers' first
+samples, and none left out. `consumer` had each frame at most 39 us after its
+time. The bus counts are those of QEMU,
+`transfers=355 irq=1841 expired=0`: the interrupt ended the wait for each byte. The BMP280 read 22.9 C in the room, and the
+thermal unit 34 to 36 C where the board's Linux had read 34 to 35 before.
+
+Over 1000 frames, with a `consumer` that only measures (`build.sh meter`), a
+frame was there 25.1 us after its time at the least, 25.6 in the median, 26.5 for
+99 % and 28.5 at the most. Every slot was fresh in each.
+
+### On the board with a domain that goes wrong
+
+`build.sh board-faults`, one run each. Of the first 25 frames, the first is missing
+in all slots for the reason above. The faults begin as in QEMU, but a second of
+nothing but transfers makes 2500 of them, for a byte takes its time here.
+
+| Image | BMP280 | PCF8591 | Thermal unit | Latest frame |
+|---|---|---|---|---|
+| `bmp280-transfers` | 10 fresh, 4 stale, 6 missing, then fresh | fresh | fresh | 39 us |
+| `bmp280-hasty` | the same | fresh | fresh | 43 us |
+| `pcf8591-hasty` | fresh | 10 fresh, 4 stale, 6 missing, then fresh | fresh | 36 us |
+| `pcf8591-nobody`, whose chip is absent | fresh | missing | fresh | 77 us |
+`bmp280-hasty` found a fault that QEMU does not have. A deadline used to end a
+transfer that was under way. Cut off while its chip drove the data line low, it
+left the line low for good, and every later transfer of both sensors failed. Now a
+deadline only says until when a transfer may start.
 
 ## Result in QEMU with frames (2026-12-22)
 
@@ -557,11 +592,9 @@ not they are muxed. A sensor on the bus will.
 
 ## Not yet covered
 
-- Anything on the board since `i2c_imx` took transfers by submit, signal and
-  collect: two clients of the controller, `matrix`, the frames, a PCF8591 and
-  the thermal unit.
-- A transfer ended by the timer's deadline on the board; QEMU covers it.
-- What a call costs on the board, and so whether the budgets are right.
+- On the board: a sensor pulled out while frames run, and a data line held
+  low. Nothing here frees a bus that a chip holds; that takes clock pulses made
+  by hand on the clock pad, which no domain holds.
 - Pins and clocks set by a component of the system rather than the boot
   loader.
 - A release build of the kernel and domains.
