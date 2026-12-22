@@ -262,6 +262,7 @@ dependencies = [
  "pd-common",
  "sel4-microkit",
  "sensor-core",
+ "sensor-deadlines",
  "sensor-imx-gpt",
 ]
 
@@ -630,6 +631,13 @@ dependencies = [
 [[package]]
 name = "sensor-core"
 version = "0.1.0"
+
+[[package]]
+name = "sensor-deadlines"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+]
 
 [[package]]
 name = "sensor-i2c-queue"

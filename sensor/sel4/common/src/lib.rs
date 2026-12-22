@@ -35,12 +35,12 @@ pub const I2C_TO_TIMER: Channel = Channel::new(2);
 pub const I2C_FROM_PCF8591: Channel = Channel::new(3);
 /// In the timer's domain: the timer's interrupt.
 pub const TIMER_IRQ: Channel = Channel::new(0);
-/// In the timer's domain: the I2C controller's domain, served by the
-/// timer's first compare.
+/// In the timer's domain: the I2C controller's domain, which has the timer's
+/// first compare to itself.
 pub const TIMER_FROM_I2C: Channel = Channel::new(1);
-/// In the timer's domain: the BMP280 domain, served by the second compare.
+/// In the timer's domain: the BMP280 domain.
 pub const TIMER_FROM_BMP280: Channel = Channel::new(2);
-/// In the timer's domain: the PCF8591 domain, served by the third compare.
+/// In the timer's domain: the PCF8591 domain.
 pub const TIMER_FROM_PCF8591: Channel = Channel::new(3);
 /// In the BMP280 domain: its channel to the timer's domain.
 pub const BMP280_TO_TIMER: Channel = Channel::new(2);

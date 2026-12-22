@@ -4,7 +4,7 @@
   rsb3720.system with a second client of the bus: pcf8591, which drives a
   PCF8591 on the same I2C4 and serves no one. What is said there about the
   servers, their CLIENTS tables, the priorities and the drivers' budgets holds
-  here too. With pcf8591 all three of GPT1's compares are taken.
+  here too.
 -->
 <system>
     <memory_region name="i2c4_regs" size="0x1000" phys_addr="0x30a50000" />

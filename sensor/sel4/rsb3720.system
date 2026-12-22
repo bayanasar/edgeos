@@ -10,15 +10,13 @@
   muxed to I2C, and GPT1 clocked, before the image starts.
 
   timer and i2c_imx answer every call without waiting, so each can serve
-  several clients. timer gives each client one of GPT1's three compares:
-  i2c_imx the first, bmp280 the second; the third is for pcf8591, which only
-  two-sensors.system has. i2c_imx gives each a slot in its queue. A channel
-  in the system file is not enough for a new client: it needs a place in
-  the server's CLIENTS table, and common its channel constants. Without them
-  the server refuses its calls. For i2c_imx that is an I/O error on every
+  several clients. timer keeps a deadline for each, i2c_imx's on a compare of
+  GPT1 that it shares with no one. i2c_imx gives each a slot in its queue. A
+  channel in the system file is not enough for a new client: it needs a place
+  in the server's CLIENTS table, and common its channel constants. Without
+  them the server refuses its calls. For i2c_imx that is an I/O error on every
   transfer. A TimerClient takes the refusal for a timer that does not count,
-  so the client would spin or poll with nothing logged. A fourth client of
-  timer needs another timer.
+  so the client would spin or poll with nothing logged.
 
   Only timer and i2c_imx signal, each its clients. Every other end has
   notify="false", because a signal from it would serve nothing and could do

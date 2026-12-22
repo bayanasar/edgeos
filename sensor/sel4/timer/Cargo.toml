@@ -1,7 +1,7 @@
 [package]
 name = "pd-timer"
 version = "0.1.0"
-description = "An i.MX GPT in a domain of its own: deadlines for each client on a compare of its own"
+description = "An i.MX GPT in a domain of its own: a deadline for each client"
 edition.workspace = true
 license.workspace = true
 
@@ -15,4 +15,5 @@ bench = false
 pd-common.workspace = true
 sel4-microkit.workspace = true
 sensor-core.workspace = true
+sensor-deadlines.workspace = true
 sensor-imx-gpt.workspace = true

@@ -20,11 +20,14 @@ There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
 | `pcf8591`, in `two-sensors.system` | 200 | no device | `i2c_imx`, twice per transfer; `timer`, to set the end of each sleep |
 | `consumer` | 100 | nothing | `bmp280`, once per sample, and once for the counts of `bmp280` and `i2c_imx` |
 
-- `timer` runs `sensor-imx-gpt`. Each client has one of GPT1's three
-  compares, `i2c_imx` the first, `bmp280` the second and `pcf8591` the
-  third, and asks for a signal at a deadline on the shared counter clock;
-  the domain arms that compare and signals that client when it matches. It
-  never blocks in a call, so it can serve them all. It measures the timer's
+- `timer` runs `sensor-imx-gpt`. A client asks for a signal at a deadline on
+  the shared counter clock. `i2c_imx` has the first of GPT1's three compares
+  to itself, because the end of every transfer rests on it. The others share
+  the second, with a deadline each (`sensor-deadlines`): the compare is kept
+  at the earliest, and a client is signalled once the clock says that its
+  deadline has passed, so if the compare matches a little early the domain
+  sets it again and the client never sees it. The domain never blocks in a
+  call, so it can serve them all. It measures the timer's
   rate against the counter at start, spinning for 16 ms, with each counter
   read timed from both sides so the read's own time does not skew the rate.
   A count read straight after the timer's register writes comes back late,
@@ -134,11 +137,12 @@ nightly in `rust-toolchain.toml`; both steps install it into the work
 directory, not on the host.
 
 The portable crates build and test on stable from `..`:
-`cargo test -p sensor-imx-i2c -p sensor-i2c-queue -p sensor-imx-gpt -p sensor-wire`.
+`cargo test -p sensor-imx-i2c -p sensor-i2c-queue -p sensor-imx-gpt -p sensor-deadlines -p sensor-wire`.
 The controller driver is tested against a register model of the controller
 with the fake bus's devices behind it, including the BMP280 driver end to
 end, polled and interrupt-driven; the queue in every order of 8 steps that 3
-clients can take; the timer driver against a register model of the timer.
+clients can take; the timer driver against a register model of the timer; the
+deadlines in every order of 5 steps that 3 clients can take.
 
 ## Run in QEMU
 

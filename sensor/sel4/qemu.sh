@@ -19,9 +19,9 @@
 # - Its GPT runs the oscillator source at 16 MHz and ignores the oscillator
 #   prescaler; the timer domain measures the rate in any case.
 # - Its GPT gains up to one count each time a compare is written or enabled
-#   (imx_gpt_compute_next_timeout restarts it from a rounded count). A sleep
-#   during which the controller domain sets a deadline for every byte ends some
-#   microseconds early, and the driver sleeps again.
+#   (imx_gpt_compute_next_timeout restarts it from a rounded count). A compare
+#   set before the controller domain sets a deadline for every byte matches
+#   some microseconds early, and the timer domain sets it again.
 # - Its time is counted in instructions, 2 ns each (-icount), so a busy host
 #   cannot make a transfer miss its deadline and two runs of one image print
 #   the same. It says nothing about how fast the board is.
@@ -162,6 +162,8 @@ check two-byte-time.log 'I2C_WAITS: transfers=140 irq=721 expired=0 ' \
     'both sensors, bytes that take 90 us: the controller'"'"'s interrupt ended the wait for every byte'
 check two-byte-time.log 'I2C_WAITS: .* polled=0 answered=[1-9]' \
     'both sensors, bytes that take 90 us: calls were answered during transfers'
+check two-byte-time.log 'PCF8591_SLEEPS: timer=30 early=0 spun=0' \
+    'both sensors, bytes that take 90 us: no sleep of the PCF8591 driver ended early'
 check flood.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
     'the other client flooding: still 5 samples of the BMP280'
 check flood.log 'request 4: seq 4 pressure 100526390e-3 Pa temperature 3106e-2 C' \

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! A general-purpose timer in a protection domain of its own. It holds the
-//! timer's register page and its interrupt, nothing else. Each of its
-//! clients has a compare of its own: it asks by protected procedure call for
-//! a signal at a deadline on the shared counter clock, and the domain
-//! signals it on the same channel when its compare matches.
+//! timer's register page and its interrupt, nothing else. A client asks by
+//! protected procedure call for a signal at a deadline on the shared counter
+//! clock, and the domain signals it on the same channel once that has passed.
 //!
-//! The domain never blocks inside a call, so it can serve one client per
-//! compare: 3.
+//! The I2C controller's domain has the first compare to itself, because the
+//! end of every transfer rests on it. The other clients share the second,
+//! with a deadline each (`sensor-deadlines`). The domain never blocks inside
+//! a call, so it can serve any number of them.
 
 #![no_std]
 #![no_main]
@@ -23,6 +24,7 @@ use sel4_microkit::{
     protection_domain, with_msg_regs,
 };
 use sensor_core::bus::{Clock, Instant};
+use sensor_deadlines::{Alarm, Deadlines};
 use sensor_imx_gpt::{Arm, CNT, Compare, ImxGpt, Regs};
 
 /// How long the timer's rate is measured for at start: 16 ms, which spins.
@@ -31,12 +33,13 @@ use sensor_imx_gpt::{Arm, CNT, Compare, ImxGpt, Regs};
 /// tick was 333 ppm, 17 us over 50 ms, enough to signal a long sleep early.
 const MEASURE: Duration = Duration::from_millis(16);
 
-/// Each client's channel and the compare that serves it.
-const CLIENTS: [(Channel, Compare); 3] = [
-    (TIMER_FROM_I2C, Compare::One),
-    (TIMER_FROM_BMP280, Compare::Two),
-    (TIMER_FROM_PCF8591, Compare::Three),
-];
+/// The compare of the I2C controller's domain.
+const BUS: Compare = Compare::One;
+/// The compare that the other clients share.
+const SHARED: Compare = Compare::Two;
+/// Their channels. A client's place here is its place in the table of
+/// deadlines.
+const CLIENTS: [Channel; 2] = [TIMER_FROM_BMP280, TIMER_FROM_PCF8591];
 
 /// The register page, mapped uncached.
 struct Mmio(NonNull<u8>);
@@ -77,32 +80,71 @@ fn init() -> HandlerImpl {
         }
     };
     HandlerImpl {
-        gpt,
+        gpt: Timer(gpt),
         clock,
         counting,
+        deadlines: Deadlines::new(),
     }
 }
 
+struct Timer(ImxGpt<Mmio>);
+
+impl Timer {
+    /// Interrupts on `c` once `at` has passed, `now` being the time. `false`
+    /// if the counter got there first.
+    fn arm(&mut self, c: Compare, at: Instant, now: Instant) -> bool {
+        let ticks = self.0.ticks_for(at.saturating_duration_since(now));
+        self.0.arm(c, ticks) == Arm::Armed
+    }
+}
+
+impl Alarm for Timer {
+    fn set(&mut self, at: Instant, now: Instant) -> bool {
+        self.arm(SHARED, at, now)
+    }
+
+    fn clear(&mut self) {
+        self.0.disarm(SHARED);
+    }
+}
+
+fn signal(client: usize) {
+    CLIENTS[client].notify();
+}
+
 struct HandlerImpl {
-    gpt: ImxGpt<Mmio>,
+    gpt: Timer,
     clock: CounterClock,
     counting: bool,
+    deadlines: Deadlines<{ CLIENTS.len() }>,
 }
 
 impl HandlerImpl {
-    fn set(&mut self, c: Compare, deadline: Instant) -> u64 {
-        if !self.counting {
-            return TIMER_STOPPED;
-        }
+    /// The bus's deadline, on its own compare.
+    fn set_bus(&mut self, deadline: Instant) -> bool {
         let now = self.clock.now();
         if deadline <= now {
-            self.gpt.disarm(c);
-            return TIMEOUT_PASSED;
+            self.gpt.0.disarm(BUS);
+            return false;
         }
-        let ticks = self.gpt.ticks_for(deadline.saturating_duration_since(now));
-        match self.gpt.arm(c, ticks) {
-            Arm::Armed => 0,
-            Arm::Passed => TIMEOUT_PASSED,
+        self.gpt.arm(BUS, deadline, now)
+    }
+
+    /// `None` in `client` is the I2C controller's domain. `false` if the
+    /// deadline has passed and no signal will come.
+    fn set(&mut self, client: Option<usize>, deadline: Instant) -> bool {
+        match client {
+            None => self.set_bus(deadline),
+            Some(n) => self
+                .deadlines
+                .set(n, deadline, &self.clock, &mut self.gpt, signal),
+        }
+    }
+
+    fn cancel(&mut self, client: Option<usize>) {
+        match client {
+            None => self.gpt.0.disarm(BUS),
+            Some(n) => self.deadlines.cancel(n, &self.clock, &mut self.gpt, signal),
         }
     }
 }
@@ -115,16 +157,22 @@ impl Handler for HandlerImpl {
         channel: Channel,
         msg_info: MessageInfo,
     ) -> Result<MessageInfo, Self::Error> {
-        let Some(&(_, c)) = CLIENTS.iter().find(|(ch, _)| *ch == channel) else {
+        let client = CLIENTS.iter().position(|c| *c == channel);
+        if client.is_none() && channel != TIMER_FROM_I2C {
             return Ok(MessageInfo::new(ERR_REQUEST, 0));
-        };
+        }
         let label = match (msg_info.label(), msg_info.count()) {
+            (OP_TIMEOUT_SET, 1) if !self.counting => TIMER_STOPPED,
             (OP_TIMEOUT_SET, 1) => {
                 let ns = with_msg_regs(|mrs| mrs[0]) as i64;
-                self.set(c, Instant::from_nanos(ns))
+                if self.set(client, Instant::from_nanos(ns)) {
+                    0
+                } else {
+                    TIMEOUT_PASSED
+                }
             }
             (OP_TIMEOUT_CANCEL, 0) => {
-                self.gpt.disarm(c);
+                self.cancel(client);
                 0
             }
             _ => ERR_REQUEST,
@@ -137,10 +185,11 @@ impl Handler for HandlerImpl {
     /// acknowledgement, and a match after its check raises the line again.
     fn notified(&mut self, channels: ChannelSet) -> Result<(), Self::Error> {
         if channels.contains(TIMER_IRQ) {
-            for (channel, c) in CLIENTS {
-                if self.gpt.take_expiry(c) {
-                    channel.notify();
-                }
+            if self.gpt.0.take_expiry(BUS) {
+                TIMER_FROM_I2C.notify();
+            }
+            if self.gpt.0.take_expiry(SHARED) {
+                self.deadlines.alarmed(&self.clock, &mut self.gpt, signal);
             }
             TIMER_IRQ.irq_ack().unwrap();
         }
