@@ -147,8 +147,13 @@ completes bytes at once and does not flag a refused address, and its timer
 runs at a different rate. So QEMU checks the domains, the calls between
 them, the copy of every byte, two clients sharing the bus, calls answered
 while a transfer waits, the timer domain's timeouts and the drivers' sleeps
-on the timer; it cannot check the controller domain being woken by its own
-interrupt.
+on the timer.
+
+For what needs a transfer to last, `build.sh image` also makes images for QEMU
+alone, in `out/qemu-only`. Their `i2c_imx` has the feature `byte-time`: it
+does not look at a byte's completion until 90 us have passed, and then lets
+the controller's interrupt, still raised, wake it as on the board. A fifth run
+puts both sensors on such an image.
 
 ## Run on the RSB-3720
 
@@ -241,6 +246,11 @@ With the PCF8591 missing, its first transfer of each sample hangs until the
 domain ends it after 10 ms, 100 times, and the BMP280's 5 samples still
 arrive: `transfers=120 irq=0 expired=100 early=0 polled=0 answered=3`. The 3
 calls came while a transfer of the other client was waiting.
+
+With bytes that take 90 us, both sensors again give all their samples:
+`transfers=420 irq=2121 expired=0`. 2121 is the number of bytes on the bus,
+so the controller's interrupt ended the wait for each. 14 calls came during a
+transfer of the other client and were answered then.
 
 ## Result in QEMU, with the BMP280 domain's sleeps on the timer (2026-11-08)
 

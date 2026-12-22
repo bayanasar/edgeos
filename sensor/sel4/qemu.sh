@@ -13,9 +13,15 @@
 # - Its I2C controller completes a byte as soon as it is written and sets
 #   no flag when an address is refused. An empty bus therefore ends each
 #   transfer in the timer domain's timeout, not a NAK, and with a device the
-#   controller domain never has to block for an interrupt.
+#   controller domain never has to block for an interrupt. The images in
+#   out/qemu-only have a build of that domain in which each byte takes its
+#   90 us (i2c-imx/src/byte_time.rs), so it blocks as it does on the board.
 # - Its GPT runs the oscillator source at 16 MHz and ignores the oscillator
 #   prescaler; the timer domain measures the rate in any case.
+# - Its GPT gains up to one count each time a compare is written or enabled
+#   (imx_gpt_compute_next_timeout restarts it from a rounded count). A sleep
+#   during which the controller domain sets a deadline for every byte ends some
+#   microseconds early, and the driver sleeps again.
 # - Its time is counted in instructions, 2 ns each (-icount), so a busy host
 #   cannot make a transfer miss its deadline and two runs of one image print
 #   the same. It says nothing about how fast the board is.
@@ -33,7 +39,7 @@ source "$script_dir/../../kernel_architecture/sel4/pins.sh"
 [[ $# -eq 1 ]] || { echo "usage: $0 WORK" >&2; exit 2; }
 work=$(cd -- "$1" && pwd)
 docker_work=${DOCKER_WORKSPACE:-$work}
-for image_file in sensor.img two-sensors.img; do
+for image_file in sensor.img two-sensors.img qemu-only/two-sensors.img; do
     [[ -f $work/out/$image_file ]] || {
         echo "No $work/out/$image_file: run build.sh image first" >&2
         exit 1
@@ -89,6 +95,8 @@ PY
     run two-sensors.img 2 two.log $bmp280 $pcf8591 &
     run two-sensors.img 2 two-adc-missing.log $bmp280 &
     wait
+    run qemu-only/two-sensors.img 2 two-byte-time.log $bmp280 $pcf8591 &
+    wait
 '
 
 check() { # log pattern what
@@ -139,4 +147,16 @@ check two-adc-missing.log 'PCF8591_RESULT: samples=0 nak=0 timeout=100 other=0 o
     'PCF8591 missing: its reads end in timeouts'
 check two-adc-missing.log 'I2C_WAITS: .* answered=[1-9]' \
     'PCF8591 missing: calls were answered while its transfers hung'
+check two-byte-time.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
+    'both sensors, bytes that take 90 us: 5 samples of the BMP280'
+check two-byte-time.log 'PCF8591_RESULT: samples=100 nak=0 timeout=0 other=0 of 100' \
+    'both sensors, bytes that take 90 us: 100 samples of the PCF8591'
+check two-byte-time.log 'PCF8591_CODES: .*\[(0, 0), (64, 64), (128, 128), (255, 255)\]' \
+    'both sensors, bytes that take 90 us: the values are right'
+# 41 bytes to start the BMP280, 16 for each of its samples, 20 for each of the
+# PCF8591's.
+check two-byte-time.log 'I2C_WAITS: transfers=420 irq=2121 expired=0 ' \
+    'both sensors, bytes that take 90 us: the controller'"'"'s interrupt ended the wait for every byte'
+check two-byte-time.log 'I2C_WAITS: .* polled=0 answered=[1-9]' \
+    'both sensors, bytes that take 90 us: calls were answered during transfers'
 exit $status

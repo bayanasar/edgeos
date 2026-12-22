@@ -15,6 +15,9 @@
 #![no_std]
 #![no_main]
 
+#[cfg(feature = "byte-time")]
+mod byte_time;
+
 use core::cell::{Cell, RefCell};
 use core::ptr::NonNull;
 use core::time::Duration;
@@ -151,6 +154,12 @@ struct Counts {
 }
 
 impl IrqWait<'_> {
+    /// Answers a call that came while a transfer waits.
+    fn answer(&self, channel: Channel, message: MessageInfo) {
+        ipc::reply(self.desk.answer(channel, message));
+        self.desk.count(|c| c.answered += 1);
+    }
+
     fn ack(&mut self) {
         if self.ack_pending {
             I2C_IRQ.irq_ack().unwrap();
@@ -169,6 +178,8 @@ impl Wait for IrqWait<'_> {
     const INTERRUPT: bool = true;
 
     fn wait(&mut self, clock: &impl Clock, deadline: Instant) -> Result<(), BusError> {
+        #[cfg(feature = "byte-time")]
+        self.byte_time(clock);
         self.ack();
         // Whether the timer's signal woke this wait last time round: the
         // clock reading that follows says whether it was early.
@@ -199,10 +210,7 @@ impl Wait for IrqWait<'_> {
                 },
             }
             match ipc::recv() {
-                Event::Protected(channel, message) => {
-                    ipc::reply(self.desk.answer(channel, message));
-                    self.desk.count(|c| c.answered += 1);
-                }
+                Event::Protected(channel, message) => self.answer(channel, message),
                 Event::Notified(channels) => {
                     if channels.contains(I2C_TO_TIMER) {
                         signalled = true;
@@ -257,6 +265,8 @@ fn init() -> Never {
         "i2c-imx: controller page mapped, counter at {} Hz, interrupt-driven",
         clock.hz()
     );
+    #[cfg(feature = "byte-time")]
+    let regs = byte_time::HideCompletion::new(regs);
     let desk = Desk {
         queue: RefCell::new(Queue::new()),
         counts: Cell::new(Counts::default()),

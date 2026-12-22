@@ -4,7 +4,8 @@
 #
 #   build.sh sdk   WORK   Microkit SDK for the RSB-3720, in WORK/microkit
 #   build.sh image WORK   WORK/out/sensor.img from rsb3720.system, and
-#                         WORK/out/two-sensors.img from two-sensors.system
+#                         WORK/out/two-sensors.img from two-sensors.system;
+#                         in WORK/out/qemu-only, images for qemu.sh alone
 #
 # Both steps run in the pinned seL4 build image. WORK holds the sources,
 # a Rust toolchain of its own and the outputs; nothing is installed on the
@@ -82,8 +83,13 @@ image)
     # after a change was undone it would keep the binary that still has it.
     tar -C "$(dirname -- "$sensor_dir")" --exclude=target -cf - sensor | tar -C "$work/src" -xmf -
     "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "
-        SEL4_INCLUDE_DIRS=$sdk/board/$board/$config/include \
-            cargo build --release --locked --target-dir /work/target --artifact-dir /work/out
+        domains() { # artifact-dir cargo-option...
+            dir=\$1; shift
+            SEL4_INCLUDE_DIRS=$sdk/board/$board/$config/include \
+                cargo build --release --locked --target-dir /work/target --artifact-dir \$dir \"\$@\"
+        }
+        domains /work/out
+        domains /work/out/qemu-only -p pd-i2c-imx --features byte-time
         # pd-common waits on the input endpoint by slot number, which neither
         # the SDK nor sel4-microkit exports: confirm each still uses slot 1.
         # A text match, so a rename upstream stops the build too. Once either
@@ -101,12 +107,14 @@ image)
         confirm 'PD_INPUT_CAP_IDX: u64 = 1;' /work/microkit/tool/microkit/src/capdl/builder.rs
         confirm 'INPUT_CAP: sel4::cap::Endpoint = sel4::Cap::from_bits(1);' \
             /work/toolchains/cargo/git/checkouts/rust-sel4-*/${rust_sel4_rev:0:7}/crates/sel4-microkit/base/src/ipc.rs
-        pack() { # system-file image
-            $sdk/bin/microkit \$1 --search-path /work/out --board $board --config $config \
-                -r /work/out/\$2.txt -o /work/out/\$2.img
+        pack() { # system-file image domain-dir...
+            system=\$1 img=\$2; shift 2
+            $sdk/bin/microkit \$system --search-path \"\$@\" --board $board --config $config \
+                -r /work/out/\$img.txt -o /work/out/\$img.img
         }
-        pack rsb3720.system sensor
-        pack two-sensors.system two-sensors
+        pack rsb3720.system sensor /work/out
+        pack two-sensors.system two-sensors /work/out
+        pack two-sensors.system qemu-only/two-sensors /work/out/qemu-only /work/out
     "
     echo "Images: $work/out/sensor.img $work/out/two-sensors.img"
     ;;
