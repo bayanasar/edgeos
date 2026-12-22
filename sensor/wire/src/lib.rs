@@ -27,6 +27,13 @@ pub const REPLY_WORDS: usize = MAX_READ / 8;
 /// label is 0 once it is queued, [`I2C_BUSY`], or a [`status_label`] if the
 /// request is malformed. The server signals the client when the transfer has
 /// ended.
+///
+/// The request's deadline says until when the transfer may start. If the bus is
+/// not free for it by then, it ends in [`BusError::Timeout`]. Once started it
+/// runs to its end, however soon the deadline is, and only a limit of the
+/// server's own cuts it off. A client that could cut its transfer off would
+/// choose the moment, and a chip that then drives the data line low holds the
+/// bus against every other client.
 pub const I2C_SUBMIT: u64 = 1;
 /// Label of an empty request for the result of the client's last transfer.
 /// The reply's label is its [`status_label`], with the bytes read after it,
@@ -131,7 +138,7 @@ pub fn sample_from_words(w: &[u64]) -> Option<Sample> {
 pub struct I2cRequest {
     pub addr: u8,
     pub read_len: usize,
-    pub deadline: Instant,
+    deadline: Instant,
     write: [u8; MAX_WRITE],
     write_len: usize,
 }
@@ -139,6 +146,12 @@ pub struct I2cRequest {
 impl I2cRequest {
     pub fn write(&self) -> &[u8] {
         &self.write[..self.write_len]
+    }
+
+    /// Whether it is too late to start the transfer. The deadline itself stays
+    /// in here: see [`I2C_SUBMIT`].
+    pub fn is_over(&self, now: Instant) -> bool {
+        now >= self.deadline
     }
 }
 
@@ -282,7 +295,8 @@ mod tests {
             assert_eq!(n, 2 + words_for(write.len()));
             let r = request_from_words(&out[..n]).unwrap();
             assert_eq!((r.addr, r.write(), r.read_len), (0x76, write, 24));
-            assert_eq!(r.deadline, Instant::from_nanos(123_456));
+            assert!(!r.is_over(Instant::from_nanos(123_455)));
+            assert!(r.is_over(Instant::from_nanos(123_456)));
         }
     }
 

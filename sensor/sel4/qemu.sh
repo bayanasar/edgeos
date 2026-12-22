@@ -214,6 +214,15 @@ check_faults() {
         frames $name.log $name "$floods, $air" "$floods, $volts" "$floods, $chip"
     done
 
+    # For a second a driver on the bus does nothing but transfers. In the second
+    # image their deadlines fall at every point of a transfer, and none is cut
+    # off: it ends as if the deadline were far, or it never starts.
+    for name in bmp280-transfers bmp280-hasty; do
+        frames $name.log $name "F\{10\}S\{4\}-\{6\}F\{5\} age .* us, $air" "$fresh, $volts" "$fresh, $chip"
+        check $name.log 'I2C_WAITS: transfers=1[0-9]\{3\} irq=[0-9]* expired=0 ' \
+            "$name: over 1000 transfers, and none ended before its last byte"
+    done
+
     # Good, then 9 lies, each refused for its reason, in a circle.
     frames pcf8591-lies.log pcf8591-lies "$fresh, $air" \
         "F112233455F112233455F1122 age .* us$(printf ', 1650..1650 e-3 V%.0s' 1 2 3 4)" "$fresh, $chip"

@@ -15,6 +15,9 @@ doctest = false
 fault = []
 # For measuring only: see src/meter.rs.
 meter = []
+# For measuring and for images that go wrong: the PCF8591's address is one that
+# no chip on the board has.
+nobody = []
 
 [dependencies]
 sel4.workspace = true

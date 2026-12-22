@@ -51,7 +51,7 @@ fn init() -> Never {
     let driver = Driver {
         name: "tmu",
         sensor_id: TMU_ID,
-        on_bus: false,
+        on_bus: None,
         bus_counts: false,
     };
     driver.run(|clock| tmu.read(clock))

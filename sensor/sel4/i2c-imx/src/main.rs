@@ -52,12 +52,15 @@ const CLIENTS: [(Channel, u8); 2] = [
     (I2C_FROM_PCF8591, PCF8591_ADDR),
 ];
 
-/// The longest one transfer may hold the bus, whatever deadline its client
-/// sends: about twice the longest the wire format allows, 50 bytes or 4.5 ms
-/// at 100 kHz. A client waits for at most one transfer of each other client
-/// before its own, so this is what a client whose transfers hang can cost the
-/// others, and it has to stay well below their own deadlines (50 ms in the
-/// sensor drivers).
+/// The longest one transfer may hold the bus: about twice the longest the wire
+/// format allows, 50 bytes or 4.5 ms at 100 kHz. A client waits for at most one
+/// transfer of each other client before its own, so this is what a client whose
+/// transfers hang can cost the others, and it has to stay well below their own
+/// deadlines (50 ms in the sensor drivers).
+///
+/// Nothing that a client sends ends a transfer that has started. On the board, a
+/// driver that chose deadlines within its transfers had one cut off while its
+/// chip held the data line low, and no transfer of anyone's succeeded again.
 const TRANSFER_CAP: Duration = Duration::from_millis(10);
 
 /// What answering a call takes. The event loop and the wait inside a transfer
@@ -293,13 +296,12 @@ fn run_transfers(desk: &Desk, i2c: &mut impl I2c, clock: &CounterClock) {
         let mut buf = [0u8; MAX_READ];
         let read = &mut buf[..request.read_len];
         let now = clock.now();
-        let status = if request.deadline <= now {
+        let status = if request.is_over(now) {
             Err(BusError::Timeout)
         } else {
-            let cap = now.checked_add(TRANSFER_CAP);
-            let deadline = cap.map_or(request.deadline, |cap| cap.min(request.deadline));
             desk.count(|c| c.transfers += 1);
-            i2c.transfer(request.addr, request.write(), read, deadline)
+            let end = now.checked_add(TRANSFER_CAP).unwrap_or(now);
+            i2c.transfer(request.addr, request.write(), read, end)
         };
         desk.queue.borrow_mut().end(client, status, read);
         CLIENTS[client].0.notify();

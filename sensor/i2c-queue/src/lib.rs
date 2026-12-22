@@ -236,7 +236,8 @@ mod tests {
         let (client, request) = q.start().unwrap();
         assert_eq!((client, request.addr, request.read_len), (1, 0x11, 6));
         assert_eq!(request.write(), [0xF7]);
-        assert_eq!(request.deadline, Instant::from_nanos(9));
+        assert!(!request.is_over(Instant::from_nanos(8)));
+        assert!(request.is_over(Instant::from_nanos(9)));
         assert_eq!(collect(&mut q, 1, 0).0, PENDING, "on the bus");
 
         q.end(client, Ok(()), &[1, 2, 3, 4, 5, 6]);

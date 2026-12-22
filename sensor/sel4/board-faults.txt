@@ -1,7 +1,8 @@
 # The images of build.sh board-faults, in the form of qemu/faults.txt. On the
 # board a byte takes its time by itself, so i2c_imx's faults that need it made
 # (stuck, line) are left to QEMU. An event of timer's line and stuck is a write
-# to its status register, one for each deadline set.
+# to its status register, one for each deadline set. In pcf8591-nobody the
+# driver and i2c_imx agree on an address where the board has no chip.
 #
 # image            domain   fault  event
 bmp280-stops       bmp280   stop   10
@@ -9,6 +10,10 @@ bmp280-spins       bmp280   spin   10
 pcf8591-leaves     pcf8591  leave  41
 pcf8591-lies       pcf8591  liar   -
 bmp280-floods      bmp280   flood  10
+bmp280-transfers   bmp280   transfers 10
+bmp280-hasty       bmp280   hasty  10
+pcf8591-hasty      pcf8591  hasty  10
+pcf8591-nobody     pcf8591  transfers 10  i2c-imx none 0
 tmu-deadlines      tmu      close  10
 consumer-floods    consumer flood  10
 all-flood          bmp280   flood  10  pcf8591  flood  10  tmu      flood  10  consumer flood  10

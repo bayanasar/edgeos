@@ -62,10 +62,13 @@ may block for as long as their sensor or the next frame takes.
   reason than a chip that refused. So a transfer keeps lower
   priorities waiting about 3 ms at worst and normally some tens of
   microseconds, where the polled version could keep them waiting the whole
-  transfer. A transfer holds the bus for at most 10 ms, whatever deadline
-  the client asks for: about twice the longest transfer allowed, 50 bytes or
-  4.5 ms, and well under the 50 ms the sensor drivers give theirs, so a
-  client whose transfers hang does not make another's time out. If the timer
+  transfer. A transfer holds the bus for at most 10 ms: about twice the
+  longest transfer allowed, 50 bytes or 4.5 ms, and well under the 50 ms the
+  sensor drivers give theirs, so a client whose transfers hang does not make
+  another's time out. The client's own deadline only says until when its
+  transfer may start. While it could also cut one off, a driver on the board
+  that chose deadlines within its transfers left its chip holding the data
+  line low, and no transfer of either sensor's succeeded again. If the timer
   does not count, the domain polls instead, and that 10 ms is how long lower
   priorities and calls may wait.
 - `i2c_imx` counts how its waits end: woken by the controller's interrupt
@@ -333,6 +336,8 @@ fault is what would contain it in use. 25 frames then read:
 | `bmp280-floods` | for 1 s after 10 samples it only calls every server it can | 9 fresh, 11 refused, 5 fresh | fresh | fresh |
 | `pcf8591-floods` | as for `bmp280` | fresh | 9 fresh, 11 refused, 5 fresh | fresh |
 | `tmu-floods` | as for `bmp280` | fresh | fresh | 9 fresh, 11 refused, 5 fresh |
+| `bmp280-transfers` | for 1 s after 10 samples it only submits the shortest transfer, again and again | 10 fresh, 4 stale, 6 missing, 5 fresh | fresh | fresh |
+| `bmp280-hasty` | the same, with deadlines at every point of a transfer | the same | fresh | fresh |
 | `two-flood` | `pcf8591` and `tmu` at once | fresh | 9 fresh, 11 refused, 5 fresh | the same |
 | `two-on-bus-flood` | `bmp280` and `pcf8591` at once | 9 fresh, 11 refused, 5 fresh | the same | fresh |
 | `three-flood`, `all-flood` | all drivers at once, then with `consumer` | 9 fresh, 11 refused, 5 fresh | the same | the same |

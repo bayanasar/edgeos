@@ -20,7 +20,7 @@ fn init() -> Never {
     let driver = Driver {
         name: "bmp280",
         sensor_id: BMP280_ID,
-        on_bus: true,
+        on_bus: Some(BMP280_ADDR),
         bus_counts: true,
     };
     driver.run(|clock| {

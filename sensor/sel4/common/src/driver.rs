@@ -43,8 +43,8 @@ pub fn push(matrix: Channel, sample: &Sample) -> Result<(), u64> {
 pub struct Driver {
     pub name: &'static str,
     pub sensor_id: u32,
-    /// Whether it has a channel to the I2C controller's domain.
-    pub on_bus: bool,
+    /// Its device's address, if it has a channel to the I2C controller's domain.
+    pub on_bus: Option<u8>,
     /// Whether it prints the counts of the I2C controller's domain. One driver
     /// is enough.
     pub bus_counts: bool,
@@ -73,16 +73,25 @@ impl Driver {
                     failing = true;
                 }
             }
-            match fault::event(&[Fault::Stop, Fault::Spin, Fault::Flood, Fault::Close]) {
-                Some(Fault::Flood) if !flooded => {
-                    flooded = true;
-                    fault::flood(&clock, self.on_bus);
+            let possible = [
+                Fault::Stop,
+                Fault::Spin,
+                Fault::Flood,
+                Fault::Close,
+                Fault::Hasty,
+                Fault::Transfers,
+            ];
+            if let Some(fault) = fault::event(&possible)
+                && !flooded
+            {
+                flooded = true;
+                match (fault, self.on_bus) {
+                    (Fault::Flood, addr) => fault::flood(&clock, addr.is_some()),
+                    (Fault::Close, _) => fault::close_deadlines(&clock),
+                    (Fault::Hasty, Some(addr)) => fault::transfers(&clock, addr, true),
+                    (Fault::Transfers, Some(addr)) => fault::transfers(&clock, addr, false),
+                    _ => {}
                 }
-                Some(Fault::Close) if !flooded => {
-                    flooded = true;
-                    fault::close_deadlines(&clock);
-                }
-                _ => {}
             }
             n = n.saturating_add(1);
             self.report(n, refused, &clock);

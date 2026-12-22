@@ -97,8 +97,8 @@ fault_images='
     # Two little-endian words, for PLAN in common/src/fault.rs.
     plan() { # fault event
         case $1 in
-        stop) n=1 ;; spin) n=2 ;; leave) n=3 ;; sleep) n=4 ;; flood) n=5 ;; stuck) n=6 ;; line) n=7 ;;
-        close) n=8 ;;
+        none) n=0 ;; stop) n=1 ;; spin) n=2 ;; leave) n=3 ;; sleep) n=4 ;; flood) n=5 ;; stuck) n=6 ;; line) n=7 ;;
+        close) n=8 ;; hasty) n=9 ;; transfers) n=10 ;;
         *) echo "no fault $1" >&2; exit 1 ;;
         esac
         python3 -c "import struct, sys
@@ -109,19 +109,20 @@ sys.stdout.buffer.write(struct.pack(\"<2I\", $n, $2))"
         shift 2
         others="$*"
         grep "^[^#]" $list | while read -r name faults; do
-            dir=/work/out/$out/$name
+            dir=/work/out/$out/$name programs=/work/out/$out/programs
             mkdir $dir
+            [ ! -d $programs/$name ] || programs=$programs/$name
             set -- $faults
             while [ $# -gt 0 ]; do
                 domain=$1 fault=$2 event=$3
                 shift 3
                 if [ $fault = liar ]; then
-                    cp /work/out/$out/programs/liar.elf $dir/$domain.elf
+                    cp $programs/liar.elf $dir/$domain.elf
                     continue
                 fi
                 plan $fault $event >$dir/plan
                 aarch64-linux-gnu-objcopy --update-section .fault=$dir/plan \
-                    /work/out/$out/programs/$domain.elf $dir/$domain.elf
+                    $programs/$domain.elf $dir/$domain.elf
             done
             pack matrix.system $out/$name $dir $others
         done
@@ -212,6 +213,8 @@ board-faults)
         out=/work/out/board-faults
         rm -rf $out
         domains $out/programs --workspace --exclude pd-flood --exclude pd-meter --features pd-common/fault
+        domains $out/programs/pcf8591-nobody -p pd-i2c-imx -p pd-pcf8591 \
+            --features pd-common/fault,pd-common/nobody
         fault_images board-faults.txt board-faults /work/out
     '
     echo "Images: $work/out/board-faults"

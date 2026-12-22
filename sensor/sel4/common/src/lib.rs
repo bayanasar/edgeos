@@ -83,8 +83,9 @@ pub const TMU_ID: u32 = 3;
 
 /// The BMP280's address on the bus, with its SDO pin low.
 pub const BMP280_ADDR: u8 = 0x76;
-/// The PCF8591's, with its pins A0 to A2 low.
-pub const PCF8591_ADDR: u8 = 0x48;
+/// The PCF8591's, with its pins A0 to A2 low. With the feature `nobody`, which
+/// never ships, one at which the board has no chip.
+pub const PCF8591_ADDR: u8 = if cfg!(feature = "nobody") { 0x50 } else { 0x48 };
 
 /// Label of a client's empty request for the [`I2cCounts`] of the controller's
 /// domain, beside `sensor-wire`'s [`I2C_SUBMIT`] and
@@ -164,8 +165,10 @@ impl Clock for CounterClock {
 /// [`wait_input`] until the domain signals that it has ended, and collects the
 /// result. The bytes travel in message registers, copied both ways.
 ///
-/// The controller's domain ends every transfer at its deadline at the latest,
-/// and this client relies on it: if that domain stops, the wait does not end.
+/// The deadline is until when the transfer may start ([`I2C_SUBMIT`]). The
+/// controller's domain ends it 10 ms after that at the latest, and one of
+/// another client's may come between. This client relies on it: if that domain
+/// stops, the wait does not end.
 pub struct I2cClient {
     channel: Channel,
 }

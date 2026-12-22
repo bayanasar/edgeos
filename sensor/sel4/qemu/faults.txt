@@ -16,6 +16,8 @@ tmu-spins          tmu      spin   10
 bmp280-floods      bmp280   flood  10
 pcf8591-floods     pcf8591  flood  10
 tmu-floods         tmu      flood  10
+bmp280-transfers   bmp280   transfers 10
+bmp280-hasty       bmp280   hasty  10
 two-flood          pcf8591  flood  10  tmu      flood  10
 two-on-bus-flood   bmp280   flood  10  pcf8591  flood  10
 three-flood        bmp280   flood  10  pcf8591  flood  10  tmu      flood  10

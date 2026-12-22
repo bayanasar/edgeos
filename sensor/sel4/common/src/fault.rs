@@ -6,12 +6,12 @@
 
 use core::time::Duration;
 
-use sel4_microkit::MessageInfo;
+use sel4_microkit::{MessageInfo, with_msg_regs_mut};
 use sensor_core::bus::Clock;
 use sensor_matrix::MATRIX_PUSH;
-use sensor_wire::{I2C_SUBMIT, SAMPLE_WORDS};
+use sensor_wire::{I2C_COLLECT, I2C_SUBMIT, REQUEST_WORDS, SAMPLE_WORDS, request_to_words};
 
-use crate::{DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER, TimerClient};
+use crate::{DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER, TimerClient, wait_input};
 
 /// What a domain does wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +39,13 @@ pub enum Fault {
     /// that they come before it runs again. On the board nothing costs `timer`
     /// more.
     Close = 8,
+    /// A driver on the bus: for a second it only reads from its chip, one
+    /// transfer after the other, each with a deadline a little further ahead
+    /// than the last, so that they come at every point of a transfer.
+    Hasty = 9,
+    /// A driver on the bus: for a second it only submits the shortest transfer,
+    /// one after the other.
+    Transfers = 10,
 }
 
 /// How long a [`Fault::Flood`] lasts.
@@ -75,6 +82,31 @@ pub fn close_deadlines(clock: &impl Clock) {
     while end.is_some_and(|end| clock.now() < end) {
         if let Some(t) = clock.now().checked_add(Duration::from_micros(3)) {
             timer.set(t);
+        }
+    }
+}
+
+/// What a driver does in a [`Fault::Hasty`] or a [`Fault::Transfers`]: reads of
+/// one byte from the device at `addr`, without a pause.
+pub fn transfers(clock: &impl Clock, addr: u8, hasty: bool) {
+    let mut words = [0; REQUEST_WORDS];
+    let mut ahead = 0;
+    let end = clock.now().checked_add(FLOOD);
+    while end.is_some_and(|end| clock.now() < end) {
+        // Until after the end of a transfer that follows another's.
+        ahead = if hasty { (ahead + 1) % 700 } else { 20_000 };
+        let deadline = clock.now().checked_add(Duration::from_micros(ahead));
+        let Some(Ok(n)) = deadline.map(|d| request_to_words(addr, &[], 1, d, &mut words)) else {
+            return;
+        };
+        with_msg_regs_mut(|mrs| mrs[..n].copy_from_slice(&words[..n]));
+        if DRIVER_TO_I2C
+            .pp_call(MessageInfo::new(I2C_SUBMIT, n))
+            .label()
+            == 0
+        {
+            while wait_input() & (1 << DRIVER_TO_I2C.index()) == 0 {}
+            DRIVER_TO_I2C.pp_call(MessageInfo::new(I2C_COLLECT, 0));
         }
     }
 }
