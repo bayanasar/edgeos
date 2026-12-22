@@ -20,8 +20,10 @@
 //!
 //! A server that finds nothing of its own in the caches takes about 20 us for a
 //! call instead of 2. The call after it is as fast as any, so that is counted
-//! once in a period and not for each call. What empties the caches is another
-//! domain at work, and the domains here are small.
+//! once in a period and not for each call. That holds for one core: what empties
+//! the caches is then another domain at work between two calls, for which it
+//! needs far more time than a client's budget gives it. A domain on another core
+//! could go on emptying the cache that the cores share while a server runs.
 
 /// Every domain's period, in microseconds, as the budgets are. The costs below
 /// are in nanoseconds.
@@ -50,7 +52,7 @@ const TIMER: Costs = Costs {
 const I2C: Costs = Costs {
     client_call: 1_000,
     call: 4_000,
-    cold: 41_000,
+    cold: 44_000,
 };
 const MATRIX: Costs = Costs {
     client_call: 1_600,
@@ -66,21 +68,23 @@ const CLOSE_DEADLINE: u32 = 12_000;
 /// `matrix` closes a frame.
 const FRAME: u32 = 13_000;
 
-/// A transfer: what it costs `i2c_imx` from the submit to the collect, of which
-/// the controller settles for 50 us, and how long it holds the bus at least.
+/// A transfer: what it costs `i2c_imx` from the submit to the collect, and how
+/// long it holds the bus at least.
 struct Transfer {
     cost: u32,
     time: u32,
 }
-/// The shortest that a client can submit: 2 bytes with the address.
-const SHORTEST: Transfer = Transfer {
-    cost: 98_000,
-    time: 271_000,
+/// The one that costs the most for its time: the chip refuses its address, so it
+/// ends after 1 byte. No client was seen to make its chip do that, but a sensor
+/// may be missing. The shortest that a chip answers, 2 bytes, costs 47 us in 223.
+const REFUSED: Transfer = Transfer {
+    cost: 41_000,
+    time: 126_000,
 };
 /// The shortest of the drivers here: 3 bytes.
 const SHORTEST_USED: Transfer = Transfer {
-    cost: 100_000,
-    time: 367_000,
+    cost: 49_000,
+    time: 317_000,
 };
 
 /// The drivers and the consumer.
@@ -92,9 +96,14 @@ const fn us(ns: u32) -> u32 {
     ns.div_ceil(1000)
 }
 
+/// How many calls to a server one client can make in a period.
+const fn calls(client: u32, server: &Costs) -> u32 {
+    ((client - KERNEL_RESERVE) * 1000).div_ceil(server.client_call)
+}
+
 /// What one client that only calls can cost a server in a period.
 const fn flood(client: u32, server: &Costs, call: u32) -> u32 {
-    ((client - KERNEL_RESERVE) * 1000).div_ceil(server.client_call) * call
+    calls(client, server) * call
 }
 
 /// One such transfer after the other for a period.
@@ -103,20 +112,24 @@ const fn transfers(t: &Transfer) -> u32 {
 }
 
 /// `i2c_imx`'s two calls for each transfer, for `matrix` and each client one
-/// deadline set and one that comes, and a client that sets close ones.
+/// deadline set and one that comes, and a client that sets close ones. That one
+/// has nothing left for transfers, so they are the others'.
 const fn timer_needs(client: u32) -> u32 {
-    let of_transfers = (2 * PERIOD * 1000).div_ceil(SHORTEST.time) * TIMER.call;
+    let of_transfers = (2 * PERIOD * 1000).div_ceil(SHORTEST_USED.time) * TIMER.call;
     let of_others = (CLIENTS + 1) * (TIMER.call + DEADLINE);
     us(TIMER.cold + of_transfers + of_others + flood(client, &TIMER, CLOSE_DEADLINE))
         + KERNEL_RESERVE
 }
 
-/// The bus is never idle. A client spends its budget either on the shortest
-/// transfers or on calls while the others' transfers run, whichever is worse.
+/// The bus is never idle. Either the transfers are the client's own, and each
+/// takes two of the calls it can make, or they are the others' and it makes all
+/// its calls besides. What lies between the two costs less than the worse.
 const fn i2c_needs(client: u32) -> u32 {
-    let shortest = transfers(&SHORTEST);
-    let calls = transfers(&SHORTEST_USED) + flood(client, &I2C, I2C.call);
-    let work = if shortest > calls { shortest } else { calls };
+    let taken = 2 * (PERIOD * 1000 / REFUSED.time);
+    let left = calls(client, &I2C).saturating_sub(taken);
+    let own = transfers(&REFUSED) + left * I2C.call;
+    let others = transfers(&SHORTEST_USED) + flood(client, &I2C, I2C.call);
+    let work = if own > others { own } else { others };
     us(I2C.cold + work) + KERNEL_RESERVE
 }
 

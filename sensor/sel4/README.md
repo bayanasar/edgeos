@@ -163,11 +163,11 @@ fails if a system file breaks it:
 
 | Domain | Own work | Empty caches | One client's flood | Reserve | Sum | Budget |
 |---|---|---|---|---|---|---|
-| `timer` | 8 calls for transfers, 5 deadlines set and come: 60 | 29 | 14 deadlines close ahead: 168 | 20 | 277 | 280 |
-| `i2c_imx` | the shortest transfers, one after the other: 362 | 41 | in the 362 | 20 | 423 | 430 |
+| `timer` | 7 calls for transfers, 5 deadlines set and come: 57.5 | 29 | 14 deadlines close ahead: 168 | 20 | 275 | 280 |
+| `i2c_imx` | in the flood | 44 | transfers that the chip refuses, one after the other: 326, and 6 calls: 24 | 20 | 414 | 420 |
 | `matrix` | a frame, 3 pushes and a fetch: 23 | 31 | 13 calls: 32.5 | 20 | 107 | 110 |
 | the three drivers and `consumer` | | | | | | 40 each |
-| together | | | | | | 980 of 1000 |
+| together | | | | | | 970 of 1000 |
 
 The costs were measured on the board at 1.2 GHz (see "What calls cost")
 and are constants in `budget.rs`: of what a call costs a client the least,
@@ -176,17 +176,21 @@ the table are not plain sums of calls:
 
 - A call to a server that finds its code and data in no cache takes about 20 us
   instead of 2, and the next is fast again. That is counted once a period, not
-  for each call: the domains here are small and do not empty the caches.
+  for each call: another domain would have to empty the caches between two calls
+  of a client, and that takes far longer than the client's budget lasts. This
+  holds for one core. A domain on another could empty the shared cache while a
+  server runs.
 - The worst a client can do to `timer` is to set a deadline about 3 us ahead. It
   comes before the client runs again, so each call costs the server an
   interrupt and a signal as well, 12 us, and the client no more than any other.
-- A client of `i2c_imx` spends its budget either on transfers or on calls. The
-  shortest transfer, 2 bytes, holds the bus for 271 us and costs the server 98,
-  50 of them while the controller settles. Without a pause that is more than
-  the drivers' own transfers and a flood of calls together, 353 us. It is
-  reckoned with a sensor that answers: one that is missing ends a transfer after
-  the first byte, and a client that did nothing but try could then make the
-  server run out and pause once in a while.
+- The worst a client can do to `i2c_imx` is to keep the bus busy with transfers
+  that its chip refuses. Such a one ends after 1 byte, so it costs the server
+  the most for its time: 41 us in 126. Each takes 2 of the 20 calls that the
+  client can make, and the 6 that are left cost 4 us each. With the others'
+  transfers on the bus and all its calls to spend, a client makes the server
+  work for less, 235 us. The BMP280 cannot be made to refuse by resetting it (see
+  below), but a sensor that is missing refuses every time, whatever its driver
+  does.
 
 A budget that runs out has a price. Microkit 2.3.0 asks the kernel for no more
 than the two refills every budget has, so a domain that blocks often gets most
@@ -225,24 +229,26 @@ clock is the generic counter at 8 MHz, so a reading is off by up to 0.125.
 
 | | samples | least | median | 99 % | most |
 |---|---|---|---|---|---|
-| a deadline set, `timer` | 4000 | 2.1 | 2.3 | 4.5 | 5.1 |
-| its client | 4000 | 1.6 | 1.8 | 1.9 | 2.0 |
+| a deadline set, `timer` | 4000 | 2.1 | 2.3 | 4.5 | 4.9 |
+| its client | 4000 | 1.6 | 1.8 | 1.9 | 2.1 |
 | a call of 120 words refused, `timer` | 4000 | 2.1 | 2.3 | 4.6 | 5.0 |
-| its client | 4000 | 1.5 | 1.6 | 1.8 | 2.1 |
-| a push, `matrix` | 4000 | 2.1 | 2.3 | 2.3 | 8.4 |
-| its client | 4000 | 1.6 | 1.8 | 1.9 | 4.0 |
+| its client | 4000 | 1.6 | 1.8 | 1.8 | 3.9 |
+| a push, `matrix` | 4000 | 2.1 | 2.3 | 2.3 | 8.9 |
+| its client | 4000 | 1.6 | 1.8 | 1.9 | 2.9 |
 | a call of 120 words refused, `i2c_imx` | 4000 | 3.3 | 3.5 | 5.8 | 6.1 |
-| its client | 4000 | 1.0 | 1.1 | 1.3 | 3.1 |
-| the first call after a cold cache, `timer` | 300 | 15.5 | 19.1 | 21.3 | 23.5 |
-| the second | 300 | 2.3 | 2.6 | 4.8 | 5.3 |
-| an interrupt of `timer`, up to the signal | 2000 | 5.0 | 5.1 | 5.3 | 13.8 |
-| the same after a cold cache | 300 | 8.3 | 9.3 | 11.6 | 12.3 |
-| a frame closes, `timer` and `matrix` | 60 | 12.4 | 12.6 | 19.6 | 29.3 |
-| the same after a cold cache | 60 | 37.0 | 39.9 | 43.0 | 43.4 |
-| a transfer of 2 bytes, `i2c_imx` and `timer` | 300 | 92.1 | 92.6 | 97.4 | 106.3 |
-| the bus held by it | 300 | 271.8 | 272.1 | 274.8 | 279.0 |
-| a transfer of 3 bytes, `i2c_imx` and `timer` | 300 | 96.6 | 97.0 | 99.0 | 99.6 |
-| the bus held by it | 300 | 367.1 | 367.4 | 369.4 | 370.1 |
+| its client | 4000 | 1.1 | 1.1 | 1.3 | 1.4 |
+| the first call after a cold cache, `timer` | 300 | 14.1 | 18.9 | 21.1 | 21.4 |
+| the second | 300 | 2.4 | 2.6 | 4.8 | 4.8 |
+| an interrupt of `timer`, up to the signal | 2000 | 5.0 | 5.3 | 5.4 | 10.3 |
+| the same after a cold cache | 300 | 8.4 | 9.3 | 11.9 | 12.0 |
+| a frame closes, `timer` and `matrix` | 60 | 12.5 | 12.6 | 19.4 | 22.9 |
+| the same after a cold cache | 60 | 35.8 | 39.9 | 43.6 | 44.1 |
+| a transfer that ends after 1 byte, refused, `i2c_imx` and `timer` | 300 | 37.9 | 38.4 | 40.9 | 41.8 |
+| how long it takes | 300 | 126.8 | 127.1 | 129.5 | 130.1 |
+| a transfer of 2 bytes, read | 300 | 43.9 | 44.5 | 46.8 | 59.8 |
+| how long it takes | 300 | 223.5 | 224.1 | 224.6 | 235.0 |
+| a transfer of 3 bytes, written | 300 | 46.6 | 47.5 | 48.0 | 51.0 |
+| how long it takes | 300 | 317.5 | 317.9 | 318.3 | 318.5 |
 
 And what a client with 40 us in 1000 costs in a period, its own part included,
 over 700 periods of each kind, with the caches left alone and then with 2 MiB of
@@ -250,15 +256,21 @@ other memory read all the time:
 
 | | median | 99 % | most | with other memory: most |
 |---|---|---|---|---|
-| deadlines of `timer` 1 s ahead | 45.8 | 48.0 | 65.3 | 80.8 |
-| 2.75 to 3.25 us ahead | 144.9 | 157.8 | 170.8 | 177.2 |
-| 6 us ahead | 115.3 | 116.3 | 130.3 | 155.1 |
-| pushes to `matrix` | 49.0 | 49.6 | 64.2 | 79.1 |
-| refused calls to `i2c_imx` | 65.2 | 65.8 | 80.8 | 95.8 |
-| transfers of 2 bytes | 224.5 | 406.8 | 408.5 | 430.7 |
+| deadlines of `timer` 1 s ahead | 45.7 | 47.8 | 64.8 | 83.1 |
+| 2.75 to 3.25 us ahead | 144.8 | 165.7 | 168.0 | 171.7 |
+| 6 us ahead | 115.1 | 116.1 | 130.6 | 139.1 |
+| pushes to `matrix` | 49.0 | 49.7 | 63.8 | 78.5 |
+| refused calls to `i2c_imx` | 65.0 | 65.8 | 80.8 | 97.0 |
+| transfers of 2 bytes | 131.1 | 230.3 | 231.3 | 261.8 |
+| the same, with 1 to 5 refused calls during each | 135.3 | 220.3 | 221.2 | 219.6 |
+| the same, with deadlines 10 to 240 us ahead | 126.8 | 217.1 | 235.2 | 277.3 |
+| transfers that no chip answers | 158.6 | 227.2 | 228.5 | 260.6 |
 
 Every period in which a frame closes has 12 to 43 us of that in it as well. The
-client makes 9 to 13 calls in a period and starts 2 transfers.
+client makes 9 to 13 calls in a period and starts 2 or 3 transfers.
+
+After a soft reset the BMP280 answered the first transfer, at once, in each of
+100 tries, and a register that the reset clears was clear.
 
 ## Build
 
