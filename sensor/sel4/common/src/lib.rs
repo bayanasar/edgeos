@@ -7,6 +7,8 @@
 
 #![no_std]
 
+pub mod driver;
+
 use core::arch::asm;
 use core::cell::Cell;
 use core::fmt;
@@ -44,10 +46,40 @@ pub const TIMER_FROM_BMP280: Channel = Channel::new(2);
 pub const TIMER_FROM_PCF8591: Channel = Channel::new(3);
 /// In the BMP280 domain: its channel to the timer's domain.
 pub const BMP280_TO_TIMER: Channel = Channel::new(2);
-/// In the PCF8591 domain: its channel to the I2C controller's domain.
-pub const PCF8591_TO_I2C: Channel = Channel::new(0);
-/// In the PCF8591 domain: its channel to the timer's domain.
-pub const PCF8591_TO_TIMER: Channel = Channel::new(1);
+/// In a sensor driver's domain, the same in each: its channel to the I2C
+/// controller's domain, if its sensor is on the bus.
+pub const DRIVER_TO_I2C: Channel = Channel::new(0);
+/// In a sensor driver's domain: its channel to the matrix's domain.
+pub const DRIVER_TO_MATRIX: Channel = Channel::new(1);
+/// In a sensor driver's domain: its channel to the timer's domain.
+pub const DRIVER_TO_TIMER: Channel = Channel::new(2);
+/// In the timer's domain: the matrix's domain.
+pub const TIMER_FROM_MATRIX: Channel = Channel::new(4);
+/// In the timer's domain: the domain that fetches the frames.
+pub const TIMER_FROM_FRAMES: Channel = Channel::new(6);
+/// In the matrix's domain: the BMP280 domain, whose samples fill slot 0.
+pub const MATRIX_FROM_BMP280: Channel = Channel::new(0);
+/// In the matrix's domain: the PCF8591 domain, slot 1.
+pub const MATRIX_FROM_PCF8591: Channel = Channel::new(1);
+/// In the matrix's domain: the domain of the chip's thermal sensor, slot 2.
+pub const MATRIX_FROM_TMU: Channel = Channel::new(2);
+/// In the matrix's domain: its channel to the timer's domain.
+pub const MATRIX_TO_TIMER: Channel = Channel::new(3);
+/// In the matrix's domain: the domain that fetches the frames.
+pub const MATRIX_TO_FRAMES: Channel = Channel::new(4);
+/// In the domain that fetches the frames: its channel to the matrix's domain.
+pub const FRAMES_TO_MATRIX: Channel = Channel::new(0);
+/// In the domain that fetches the frames: its channel to the timer's domain.
+pub const FRAMES_TO_TIMER: Channel = Channel::new(1);
+
+/// The slots of a frame.
+pub const SLOTS: usize = 3;
+/// What fills each.
+pub const SLOT_NAMES: [&str; SLOTS] = ["bmp280", "pcf8591", "tmu"];
+/// The sensors' IDs in their samples.
+pub const BMP280_ID: u32 = 1;
+pub const PCF8591_ID: u32 = 2;
+pub const TMU_ID: u32 = 3;
 
 /// The BMP280's address on the bus, with its SDO pin low.
 pub const BMP280_ADDR: u8 = 0x76;

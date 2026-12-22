@@ -17,8 +17,8 @@
 use core::time::Duration;
 
 use pd_common::{
-    BMP280_ADDR, CounterClock, ERR_REQUEST, I2cCounts, OP_I2C_COUNTS, OP_TIMEOUT_CANCEL,
-    OP_TIMEOUT_SET, PCF8591_ADDR, PCF8591_TO_I2C, PCF8591_TO_TIMER, TIMEOUT_PASSED,
+    BMP280_ADDR, CounterClock, DRIVER_TO_I2C, DRIVER_TO_TIMER, ERR_REQUEST, I2cCounts,
+    OP_I2C_COUNTS, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, PCF8591_ADDR, TIMEOUT_PASSED,
 };
 use sel4_microkit::{
     Channel, MessageInfo, Never, debug_println, protection_domain, with_msg_regs_mut,
@@ -65,8 +65,8 @@ impl Flood {
     }
 
     fn round(&mut self, clock: &CounterClock) {
-        const I2C: Channel = PCF8591_TO_I2C;
-        const TIMER: Channel = PCF8591_TO_TIMER;
+        const I2C: Channel = DRIVER_TO_I2C;
+        const TIMER: Channel = DRIVER_TO_TIMER;
         let forever = Instant::from_nanos(i64::MAX);
 
         // The register that the BMP280 driver reads its pressure from; QEMU's

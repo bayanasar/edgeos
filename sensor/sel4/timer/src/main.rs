@@ -17,7 +17,8 @@ use core::time::Duration;
 
 use pd_common::{
     CounterClock, ERR_REQUEST, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, TIMEOUT_PASSED,
-    TIMER_FROM_BMP280, TIMER_FROM_I2C, TIMER_FROM_PCF8591, TIMER_IRQ, TIMER_STOPPED,
+    TIMER_FROM_BMP280, TIMER_FROM_FRAMES, TIMER_FROM_I2C, TIMER_FROM_MATRIX, TIMER_FROM_PCF8591,
+    TIMER_IRQ, TIMER_STOPPED,
 };
 use sel4_microkit::{
     Channel, ChannelSet, Handler, Infallible, MessageInfo, debug_println, memory_region_symbol,
@@ -39,7 +40,12 @@ const BUS: Compare = Compare::One;
 const SHARED: Compare = Compare::Two;
 /// Their channels. A client's place here is its place in the table of
 /// deadlines.
-const CLIENTS: [Channel; 2] = [TIMER_FROM_BMP280, TIMER_FROM_PCF8591];
+const CLIENTS: [Channel; 4] = [
+    TIMER_FROM_MATRIX,
+    TIMER_FROM_BMP280,
+    TIMER_FROM_PCF8591,
+    TIMER_FROM_FRAMES,
+];
 
 /// The register page, mapped uncached.
 struct Mmio(NonNull<u8>);

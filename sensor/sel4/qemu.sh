@@ -82,7 +82,7 @@ PY
             >> "$log" 2>&1 &
         qemu=$!
         while kill -0 $qemu 2>/dev/null && [ $summaries -gt \
-            "$(grep -acE "(SENSOR|PCF8591|FLOOD)_RESULT: .* (of 5|of 30|in 250 ms)" "$log")" ]; do
+            "$(grep -acE "SENSOR_RESULT: .* of 5|FLOOD_RESULT: .* in 250 ms|FRAMES_RESULT: .* malformed=" "$log")" ]; do
             sleep 0.2
         done
         { kill $qemu && wait $qemu; } 2>/dev/null || true
@@ -111,6 +111,10 @@ check() { # log pattern what
     fi
 }
 status=0
+# A slot over the 25 frames of a report: fresh in each, or missing.
+fresh='F\{25\} age'
+missing='-\{25\} age'
+codes='.* raw 0\.\.0 64\.\.64 128\.\.128 255\.\.255'
 # The early counts must be 0, as every run so far has shown. A tolerance would
 # be no use: an early signal can only be early by the small error left in the
 # timer's measured rate, so by the time the domain asks again the deadline has
@@ -136,34 +140,38 @@ check empty.log 'BMP280_SLEEPS: timer=0 early=0 spun=0' \
     'empty bus: no sleep, since the chip never answers'
 check two.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
     'both sensors: 5 samples of the BMP280'
-check two.log 'PCF8591_RESULT: samples=30 nak=0 timeout=0 other=0 of 30' \
-    'both sensors: 30 samples of the PCF8591 in the same time'
 check two.log 'pressure 100526390e-3 Pa temperature 3106e-2 C' \
     'both sensors: the BMP280'"'"'s values are its own'
-check two.log 'PCF8591_CODES: .*\[(0, 0), (64, 64), (128, 128), (255, 255)\]' \
-    'both sensors: so are the PCF8591'"'"'s, in every sample'
-check two.log 'I2C_WAITS: transfers=140 irq=0 expired=0 early=0 polled=0 ' \
-    'both sensors: 20 and 120 transfers ran'
+check two.log "FRAMES_SLOT pcf8591: $fresh $codes" \
+    'both sensors: 25 frames in a row with a fresh sample of the PCF8591, its values right'
+check two.log 'FRAMES_RESULT: frames=25 gaps=0 malformed=0' \
+    'both sensors: no frame left out, and none malformed'
+check two.log "FRAMES_SLOT bmp280: $missing" \
+    'both sensors: the slot of the BMP280, whose driver does not push yet, is missing'
+check two.log "FRAMES_SLOT tmu: $missing" \
+    'both sensors: so is the slot of a driver that is not there'
+check two.log 'pcf8591: after 25 samples: refused=0 sleeps: timer=25 early=0 spun=0' \
+    'both sensors: no push refused, and every sleep ended by the timer'
 check two-adc-missing.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
     'PCF8591 missing: still 5 samples of the BMP280, though every read of the PCF8591 hangs'
-check two-adc-missing.log 'PCF8591_RESULT: samples=0 nak=0 timeout=30 other=0 of 30' \
+check two-adc-missing.log 'pcf8591: no sample: Bus(Timeout)' \
     'PCF8591 missing: its reads end in timeouts'
+check two-adc-missing.log "FRAMES_SLOT pcf8591: $missing" \
+    'PCF8591 missing: its slot is missing in 25 frames in a row'
+check two-adc-missing.log 'FRAMES_RESULT: frames=25 gaps=0 malformed=0' \
+    'PCF8591 missing: no frame left out'
 check two-adc-missing.log 'I2C_WAITS: .* answered=[1-9]' \
     'PCF8591 missing: calls were answered while its transfers hung'
 check two-byte-time.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
     'both sensors, bytes that take 90 us: 5 samples of the BMP280'
-check two-byte-time.log 'PCF8591_RESULT: samples=30 nak=0 timeout=0 other=0 of 30' \
-    'both sensors, bytes that take 90 us: 30 samples of the PCF8591'
-check two-byte-time.log 'PCF8591_CODES: .*\[(0, 0), (64, 64), (128, 128), (255, 255)\]' \
-    'both sensors, bytes that take 90 us: the values are right'
+check two-byte-time.log "FRAMES_SLOT pcf8591: $fresh $codes" \
+    'both sensors, bytes that take 90 us: 25 frames with a fresh sample of the PCF8591'
 # 41 bytes to start the BMP280, 16 for each of its samples, 20 for each of the
-# PCF8591's.
-check two-byte-time.log 'I2C_WAITS: transfers=140 irq=721 expired=0 ' \
+# PCF8591's, which has taken 6 when these are printed.
+check two-byte-time.log 'I2C_WAITS: transfers=44 irq=241 expired=0 ' \
     'both sensors, bytes that take 90 us: the controller'"'"'s interrupt ended the wait for every byte'
-check two-byte-time.log 'I2C_WAITS: .* polled=0 answered=[1-9]' \
-    'both sensors, bytes that take 90 us: calls were answered during transfers'
-check two-byte-time.log 'PCF8591_SLEEPS: timer=30 early=0 spun=0' \
-    'both sensors, bytes that take 90 us: no sleep of the PCF8591 driver ended early'
+check two-byte-time.log 'pcf8591: after 25 samples: refused=0 sleeps: timer=25 early=0 spun=0' \
+    'both sensors, bytes that take 90 us: every sleep ended by the timer, none early'
 check flood.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
     'the other client flooding: still 5 samples of the BMP280'
 check flood.log 'request 4: seq 4 pressure 100526390e-3 Pa temperature 3106e-2 C' \

@@ -210,6 +210,7 @@ dependencies = [
  "sel4-microkit",
  "sensor-bmp280",
  "sensor-core",
+ "sensor-matrix",
  "sensor-wire",
 ]
 
@@ -234,6 +235,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pd-frames"
+version = "0.1.0"
+dependencies = [
+ "pd-common",
+ "sel4-microkit",
+ "sensor-core",
+ "sensor-matrix",
+]
+
+[[package]]
 name = "pd-i2c-imx"
 version = "0.1.0"
 dependencies = [
@@ -246,12 +257,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "pd-pcf8591"
+name = "pd-matrix"
 version = "0.1.0"
 dependencies = [
  "pd-common",
  "sel4-microkit",
  "sensor-core",
+ "sensor-matrix",
+]
+
+[[package]]
+name = "pd-pcf8591"
+version = "0.1.0"
+dependencies = [
+ "pd-common",
+ "sel4-microkit",
  "sensor-pcf8591",
 ]
 
@@ -659,6 +679,14 @@ name = "sensor-imx-i2c"
 version = "0.1.0"
 dependencies = [
  "sensor-core",
+]
+
+[[package]]
+name = "sensor-matrix"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+ "sensor-wire",
 ]
 
 [[package]]
