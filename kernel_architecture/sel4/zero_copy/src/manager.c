@@ -817,7 +817,14 @@ static void report(tally_t t[SCHEMES][SIZES])
                    u->revoke, u->other, u->reset, u->copied, u->irq);
             clean = clean && u->other == 0 && u->reset == 1;
             ipc = ipc && u->ipc == 6 * h && u->save == 2 * h;
-            cap_ops = cap_ops && u->copy == ops && u->map == ops && u->revoke == ops;
+            /*
+             * An interrupt that is pending at one of the kernel's preemption points, one per
+             * CONFIG_MAX_NUM_WORK_UNITS_PER_PREEMPTION deletions, makes the revoke start over,
+             * and the kernel logs it twice.
+             */
+            seL4_Word again = u->revoke - ops; /* wraps, and fails, if there are too few */
+            cap_ops = cap_ops && u->copy == ops && u->map == ops
+                      && again <= DIV_ROUND_UP(ops, CONFIG_MAX_NUM_WORK_UNITS_PER_PREEMPTION);
             copied = copied && u->copied == (s == COPIER ? len * h : 0);
         }
     }
