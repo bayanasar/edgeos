@@ -157,12 +157,18 @@ impl<R: Regs, C: Clock, W: Wait> ImxI2c<R, C, W> {
     /// Waits until the bus-busy flag equals `busy`, for at most [`BUS_LIMIT`].
     /// Lost arbitration means another master or a stuck line: an I/O error,
     /// not a retry.
+    ///
+    /// The clock is read before the status, so that a status taken once the
+    /// limit had passed always counts. A caller whose processor time is limited
+    /// can be kept from running for most of the limit between the two; read the
+    /// other way round, a bus that had long changed would time out.
     fn wait_bus(&mut self, busy: bool, deadline: Instant) -> Result<(), BusError> {
         let deadline = match self.clock.now().checked_add(BUS_LIMIT) {
             Some(limit) => limit.min(deadline),
             None => deadline,
         };
         loop {
+            let now = self.clock.now();
             let sr = self.regs.read(I2SR);
             if sr & I2SR_IAL != 0 {
                 return Err(BusError::Io);
@@ -170,7 +176,7 @@ impl<R: Regs, C: Clock, W: Wait> ImxI2c<R, C, W> {
             if (sr & I2SR_IBB != 0) == busy {
                 return Ok(());
             }
-            if self.clock.now() >= deadline {
+            if now >= deadline {
                 return Err(BusError::Timeout);
             }
         }

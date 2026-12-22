@@ -536,6 +536,63 @@ fn a_start_that_never_takes_the_bus_times_out_within_the_bus_limit() {
     assert_released(&model);
 }
 
+/// The model for a driver that is kept from running for 2 ms, twice the limit
+/// on a bus wait, right after its first look at the status that follows each
+/// start and stop. That look is too early: the bus has not changed yet.
+struct Interrupted {
+    model: Model,
+    clock: Rc<StepClock>,
+    changing: bool,
+}
+
+impl Regs for Interrupted {
+    fn read(&mut self, offset: usize) -> u8 {
+        let value = self.model.read(offset);
+        if offset == I2SR && std::mem::take(&mut self.changing) {
+            self.clock.0.set(self.clock.0.get() + 2_000_000);
+            return value ^ I2SR_IBB;
+        }
+        value
+    }
+
+    fn write(&mut self, offset: usize, value: u8) {
+        if offset == I2CR {
+            self.changing = (value ^ self.model.control) & I2CR_MSTA != 0;
+        }
+        self.model.write(offset, value);
+    }
+}
+
+struct SharedClock(Rc<StepClock>);
+
+impl Clock for SharedClock {
+    fn now(&self) -> Instant {
+        self.0.now()
+    }
+
+    fn sleep_until(&self, t: Instant) {
+        self.0.sleep_until(t);
+    }
+}
+
+#[test]
+fn a_bus_that_changed_while_the_driver_could_not_run_is_not_a_timeout() {
+    let clock = Rc::new(StepClock::default());
+    let mut regs = Interrupted {
+        model: Model::with(counter(0x50)),
+        clock: clock.clone(),
+        changing: false,
+    };
+    let mut i2c = ImxI2c::new(&mut regs, SharedClock(clock.clone()), IFDR_24MHZ_100KHZ);
+    let mut buf = [0; 2];
+    assert_eq!(i2c.transfer(0x50, &[3], &mut buf, deadline()), Ok(()));
+    let _ = i2c.release();
+    assert_eq!(buf, [3 ^ 0xa5, 4 ^ 0xa5]);
+    // It was kept from running at the start and at the stop.
+    assert!(clock.0.get() > 4_000_000);
+    assert_released(&regs.model);
+}
+
 #[test]
 fn a_bus_held_by_another_master_is_an_io_error() {
     let mut model = Model::with(counter(0x50));
