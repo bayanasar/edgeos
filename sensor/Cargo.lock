@@ -91,6 +91,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensor-imx-tmu"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+]
+
+[[package]]
 name = "sensor-linux"
 version = "0.1.0"
 dependencies = [

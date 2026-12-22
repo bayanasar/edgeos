@@ -1,0 +1,10 @@
+[package]
+name = "sensor-imx-tmu"
+version = "0.1.0"
+description = "The i.MX 8M Plus's own thermal sensor: two probes, whole degrees"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sensor-core = { path = "../core" }
