@@ -194,7 +194,11 @@ impl TimerClient {
 
     pub fn set(&self, deadline: Instant) -> Timeout {
         with_msg_regs_mut(|mrs| mrs[0] = deadline.as_nanos() as u64);
-        match self.channel.pp_call(MessageInfo::new(OP_TIMEOUT_SET, 1)).label() {
+        match self
+            .channel
+            .pp_call(MessageInfo::new(OP_TIMEOUT_SET, 1))
+            .label()
+        {
             0 => Timeout::Armed,
             TIMEOUT_PASSED => Timeout::Passed,
             _ => Timeout::Stopped,

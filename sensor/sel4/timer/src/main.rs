@@ -42,16 +42,22 @@ struct Mmio(NonNull<u8>);
 
 impl Regs for Mmio {
     fn read(&mut self, offset: usize) -> u32 {
-        assert!(offset <= CNT && offset % 4 == 0);
+        assert!(offset <= CNT && offset.is_multiple_of(4));
         // SAFETY: the page is mapped for this domain alone and the offset is
         // one of the timer's registers.
         unsafe { self.0.as_ptr().add(offset).cast::<u32>().read_volatile() }
     }
 
     fn write(&mut self, offset: usize, value: u32) {
-        assert!(offset <= CNT && offset % 4 == 0);
+        assert!(offset <= CNT && offset.is_multiple_of(4));
         // SAFETY: as above.
-        unsafe { self.0.as_ptr().add(offset).cast::<u32>().write_volatile(value) }
+        unsafe {
+            self.0
+                .as_ptr()
+                .add(offset)
+                .cast::<u32>()
+                .write_volatile(value)
+        }
     }
 }
 

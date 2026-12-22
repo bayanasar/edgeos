@@ -8,6 +8,8 @@ license.workspace = true
 [[bin]]
 name = "i2c-imx"
 path = "src/main.rs"
+test = false
+bench = false
 
 [dependencies]
 pd-common.workspace = true

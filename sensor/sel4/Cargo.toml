@@ -1,6 +1,8 @@
 # Microkit protection domains for the sensor stack on seL4. A workspace of
 # its own: it builds core from source for an seL4 target with a pinned
-# nightly, while the portable crates one level up build on stable.
+# nightly, while the portable crates one level up build on stable. The domains
+# have no test or bench targets: the target has no `test` crate, and the logic
+# worth testing lives in the portable crates.
 [workspace]
 resolver = "3"
 members = ["common", "timer", "i2c-imx", "bmp280", "consumer"]

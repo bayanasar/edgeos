@@ -8,6 +8,8 @@ license.workspace = true
 [[bin]]
 name = "bmp280"
 path = "src/main.rs"
+test = false
+bench = false
 
 [dependencies]
 pd-common.workspace = true

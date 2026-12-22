@@ -8,6 +8,8 @@ license.workspace = true
 [[bin]]
 name = "consumer"
 path = "src/main.rs"
+test = false
+bench = false
 
 [dependencies]
 pd-common.workspace = true
