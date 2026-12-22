@@ -114,10 +114,11 @@ may block for as long as their sensor or the next frame takes.
   missing, and changes nothing else. There are always three slots, and one
   whose driver is not in the system file is always missing.
 - `consumer` fetches each frame when it is signalled. After every 25 it prints
-  a line for each slot, with one letter a frame (`F` fresh, `S` stale, `-`
-  missing, `R` refused), the lowest and highest age of the samples and the
-  lowest and highest value of each channel. Then it prints the counts of
-  `i2c_imx` as
+  a line for each slot, with one character a frame (`F` fresh, `S` stale, `-`
+  missing, a digit refused, the last reason: 1 length, 2 sensor, 3 shape, 4
+  time still to come, 5 order; `.` for no frame), the lowest and highest age
+  of the samples and the lowest and highest value of each channel. Then it
+  prints the counts of `i2c_imx` as
   `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`
   and a summary: `FRAMES_RESULT: frames=... gaps=... malformed=...`. A gap is
   a frame that was not closed or not fetched. If no frame comes for 5 periods
@@ -188,7 +189,38 @@ has the feature `stand-in`: it runs over registers of its own in place of the
 unit. One run puts all three sensors on such an image. Another has `flood` in
 the PCF8591 driver's place, with that driver's channels, priority and budget:
 a client that always has a hanging transfer waiting or on the bus, and calls
-both servers as fast as its budget allows, with requests good and bad.
+all three servers as fast as its budget allows, with requests good and bad.
+
+### With a domain that goes wrong
+
+```sh
+bash build.sh faults /tmp/sensor-work  # after build.sh image
+bash qemu.sh /tmp/sensor-work faults
+```
+
+Each image of `qemu/faults.txt` is `matrix.system` with one domain that works
+for a while and then goes wrong. It is that domain's own program with a fault
+put in (`fault.rs` in `common`, a feature that no other image is built with),
+or, for a driver that lies, a program in its place. The others are as in the
+images above, and so are the budgets and channels, so what contains the fault
+is what would contain it in use. 25 frames then read:
+
+| Image | What goes wrong | BMP280 | PCF8591 | Thermal unit |
+|---|---|---|---|---|
+| `bmp280-stops`, `bmp280-spins` | after 10 samples the driver crashes, or never blocks again | 10 fresh, 4 stale, 11 missing | fresh | fresh |
+| `pcf8591-leaves` | the driver crashes with a transfer under way | fresh | 10 fresh, 4 stale, 11 missing | fresh |
+| `tmu-stops`, `tmu-spins` | as for `bmp280` | fresh | fresh | 10 fresh, 4 stale, 11 missing |
+| `pcf8591-lies` | 9 of 10 samples are wrong in length, identity, form or time | fresh | 1 fresh, then 9 refused, each for its reason | fresh |
+| `i2c-stuck` | the bus never turns busy again, as if a chip held it | 9 fresh, 4 stale, 12 missing | 10 fresh, 4 stale, 11 missing | fresh |
+| `matrix-stops` | the domain crashes as the 10th frame closes | 9 fresh | 9 fresh | 9 fresh |
+| `consumer-sleeps` | it fetches nothing for 1 s | fresh in all it fetched | fresh | fresh |
+
+No frame is left out, but for the last two images. In `matrix-stops` there are
+no more after the ninth, and `consumer` says so 500 ms later. In
+`consumer-sleeps` the numbers show 10 that closed while it slept: `matrix`
+keeps only the newest. When `consumer` crashes (`consumer-stops`), the drivers
+go on and their pushes are taken. When `timer` does (`timer-stops`), nothing is
+printed any more: every wait in the system ends by it.
 
 ## Run on the RSB-3720
 
@@ -242,19 +274,19 @@ with every sleep of the drivers ended by the timer, none early.
 | both sensors | fresh in all | 52 to 54 ms | fresh in all | 60 ms |
 | PCF8591 missing | fresh in all | 42 to 44 ms | missing in all | |
 | all three, bytes that take 90 us | fresh in all | 44 to 52 ms | fresh in all | 57 ms |
-| `flood` in place of the PCF8591 driver | missing in the first, then fresh in 24 | 28 to 48 ms | missing in all | |
+| `flood` in place of the PCF8591 driver | missing in the first, then fresh in 24 | 28 to 48 ms | refused in all | |
 
 Every sample in them has the values that the host tests compute from the same
 registers. A sample starts 60 ms before its frame, so the age says how long it
 took to get to the reading: beside the missing PCF8591 the BMP280 waits 10 ms
 for a transfer that hangs. Beside `flood` each of its transfers does, and its
 first sample, which has the sensor's start-up before it, misses its frame. The
-thermal unit's slot is missing in all of them but the run with all three
-sensors, where stand-in registers fill it: fresh in all, 60 ms old. In
-`matrix.img` itself, which QEMU gives no thermal unit, `tmu` says once
-`no sample: NotReady` and the other two slots are fresh in all. With bytes
-that take 90 us, `transfers=180 irq=941 expired=0`: 941 is the number of bytes
-on the bus, so the controller's interrupt ended the wait for each.
+thermal unit's slot is fresh in all frames of the last two runs, 60 ms old,
+where stand-in registers fill it. In `matrix.img` itself, which QEMU gives no
+thermal unit, `tmu` says once `no sample: NotReady` and the other two slots
+are fresh in all. With bytes that take 90 us,
+`transfers=180 irq=941 expired=0`: 941 is the number of bytes on the bus, so
+the controller's interrupt ended the wait for each.
 
 ## Results on the board and in QEMU before there were frames
 

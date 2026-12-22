@@ -11,6 +11,7 @@ use sensor_core::sample::Sample;
 use sensor_matrix::{MATRIX_PUSH, next_start};
 use sensor_wire::{SAMPLE_WORDS, sample_to_words};
 
+use crate::fault::{self, Fault};
 use crate::{DRIVER_TO_MATRIX, DRIVER_TO_TIMER, TimerClient, TimerClock};
 
 /// How many samples a driver takes before it prints, once, how they went.
@@ -51,6 +52,7 @@ pub fn run<E: Debug>(name: &str, mut read: impl FnMut(&TimerClock) -> Result<Sam
                 failing = true;
             }
         }
+        fault::event(&[Fault::Stop, Fault::Spin]);
         if left > 0 {
             left -= 1;
             if left == 0 {

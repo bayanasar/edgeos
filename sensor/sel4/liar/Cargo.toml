@@ -1,0 +1,19 @@
+[package]
+name = "pd-liar"
+version = "0.1.0"
+description = "For QEMU only: a driver that pushes samples it should not, in the PCF8591 driver's place"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "liar"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+pd-common.workspace = true
+sel4-microkit.workspace = true
+sensor-core.workspace = true
+sensor-matrix.workspace = true
+sensor-wire.workspace = true

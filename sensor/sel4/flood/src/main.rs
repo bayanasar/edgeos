@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! For QEMU only (`qemu.sh`): a client that misuses both servers as hard as it
-//! can. `build.sh` packs it in the PCF8591 driver's place in
-//! `two-sensors.system`, so it has that driver's channels, priority and
-//! budget, and what holds it back is what would hold back the driver.
+//! For QEMU only (`qemu.sh`): a client that misuses all three servers as hard
+//! as it can. `build.sh` packs it in the PCF8591 driver's place in
+//! `matrix.system`, so it has that driver's channels, priority and budget, and
+//! what holds it back is what would hold back the driver.
 //!
 //! It always has a transfer waiting or on the bus. With no PCF8591 there each
 //! one hangs, and it asks for the longest deadline there is. It never blocks:
-//! until the transfer ends it calls both servers as fast as they answer, with
-//! requests good and bad, among them writes to the other client's sensor and
-//! deadlines a moment ahead that keep the timer interrupting. It checks every
-//! answer, prints once what it did, and goes on.
+//! until the transfer ends it calls the servers as fast as they answer, with
+//! requests good and bad, among them writes to another client's sensor, that
+//! sensor's samples, and deadlines a moment ahead that keep the timer
+//! interrupting. It checks every answer, prints once what it did, and goes on.
 
 #![no_std]
 #![no_main]
@@ -17,22 +17,25 @@
 use core::time::Duration;
 
 use pd_common::{
-    BMP280_ADDR, CounterClock, DRIVER_TO_I2C, DRIVER_TO_TIMER, ERR_REQUEST, OP_I2C_COUNTS,
-    OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, PCF8591_ADDR, TIMEOUT_PASSED,
+    BMP280_ADDR, BMP280_ID, CounterClock, DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER,
+    ERR_REQUEST, OP_I2C_COUNTS, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, PCF8591_ADDR, TIMEOUT_PASSED,
 };
 use sel4_microkit::{
     Channel, MessageInfo, Never, debug_println, protection_domain, with_msg_regs_mut,
 };
 use sensor_core::bus::{BusError, Clock, Instant};
+use sensor_core::sample::Sample;
+use sensor_matrix::{MATRIX_FETCH, MATRIX_PUSH, MATRIX_UNKNOWN, Refusal};
 use sensor_wire::{
-    I2C_BUSY, I2C_COLLECT, I2C_PENDING, I2C_SUBMIT, I2C_UNKNOWN, REQUEST_WORDS, request_to_words,
+    I2C_BUSY, I2C_COLLECT, I2C_PENDING, I2C_SUBMIT, I2C_UNKNOWN, REQUEST_WORDS, SAMPLE_WORDS,
+    request_to_words, sample_to_words,
 };
 
 const REPORT_AFTER: Duration = Duration::from_millis(250);
 const INVALID: u64 = BusError::Invalid as u64;
 const TIMEOUT: u64 = BusError::Timeout as u64;
 
-/// A label neither server knows.
+/// A label no server knows.
 const NONSENSE: u64 = 0xbad;
 /// The most words the kernel copies.
 const LONGEST: usize = 120;
@@ -67,6 +70,7 @@ impl Flood {
     fn round(&mut self, clock: &CounterClock) {
         const I2C: Channel = DRIVER_TO_I2C;
         const TIMER: Channel = DRIVER_TO_TIMER;
+        const MATRIX: Channel = DRIVER_TO_MATRIX;
         let forever = Instant::from_nanos(i64::MAX);
 
         // The register that the BMP280 driver reads its pressure from; QEMU's
@@ -94,6 +98,20 @@ impl Flood {
         self.expect(I2C, NONSENSE, &[], 0, I2C_UNKNOWN);
         // Only the consumer may ask for the counts.
         self.expect(I2C, OP_I2C_COUNTS, &[], 0, I2C_UNKNOWN);
+
+        // A sample that would pass for the BMP280's, were it not for the
+        // channel it comes on.
+        let sample = sample_to_words(&Sample {
+            timestamp: clock.now().as_nanos(),
+            sensor_id: BMP280_ID,
+            ..Sample::default()
+        });
+        let sensor = Refusal::Sensor as u64;
+        let length = Refusal::Length as u64;
+        self.expect(MATRIX, MATRIX_PUSH, &sample, SAMPLE_WORDS, sensor);
+        self.expect(MATRIX, MATRIX_PUSH, &sample, LONGEST, length);
+        self.expect(MATRIX, MATRIX_FETCH, &[], 0, MATRIX_UNKNOWN);
+        self.expect(MATRIX, NONSENSE, &[], 0, MATRIX_UNKNOWN);
 
         self.expect(TIMER, OP_TIMEOUT_SET, &[0], 1, TIMEOUT_PASSED);
         self.expect(TIMER, OP_TIMEOUT_SET, &[], 0, ERR_REQUEST);

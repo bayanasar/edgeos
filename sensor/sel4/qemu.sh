@@ -3,7 +3,9 @@
 # Run the images from build.sh image WORK on QEMU's imx8mp-evk, with nothing,
 # one sensor or both on I2C4, and check the frames that the consumer prints.
 #
-#   qemu.sh WORK
+#   qemu.sh WORK          the images of build.sh image
+#   qemu.sh WORK faults   the images of build.sh faults, in each of which one
+#                         domain goes wrong
 #
 # Environment: DOCKER_WORKSPACE as for build.sh, and QEMU_JOBS, how many
 # machines run at once.
@@ -43,17 +45,10 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../../kernel_architecture/sel4/pins.sh
 source "$script_dir/../../kernel_architecture/sel4/pins.sh"
 
-[[ $# -eq 1 ]] || { echo "usage: $0 WORK" >&2; exit 2; }
+[[ $# -eq 1 || $# -eq 2 && $2 == faults ]] || { echo "usage: $0 WORK [faults]" >&2; exit 2; }
 work=$(cd -- "$1" && pwd)
+suite=${2:-images}
 docker_work=${DOCKER_WORKSPACE:-$work}
-for image_file in {sensor,two-sensors,matrix}.img qemu-only/{matrix,flood}.img; do
-    [[ -f $work/out/$image_file ]] || {
-        echo "No $work/out/$image_file: run build.sh image first" >&2
-        exit 1
-    }
-done
-mkdir -p -- "$work/out/qemu"
-cp -- "$script_dir"/qemu/* "$work/out/qemu/"
 
 # image log sensor...
 runs='
@@ -65,6 +60,18 @@ matrix.img three-no-unit.log bmp280 pcf8591
 qemu-only/matrix.img three.log bmp280 pcf8591
 qemu-only/flood.img flood.log bmp280
 '
+if [[ $suite == faults ]]; then
+    runs=$(sed -n 's|^\([a-z][^ ]*\) .*|faults/\1.img \1.log bmp280 pcf8591|p' "$script_dir/qemu/faults.txt")
+fi
+while read -r image_file _; do
+    [[ -z $image_file || -f $work/out/$image_file ]] || {
+        echo "No $work/out/$image_file: run build.sh image, and for faults build.sh faults, first" >&2
+        exit 1
+    }
+done <<<"$runs"
+
+mkdir -p -- "$work/out/qemu"
+cp -- "$script_dir"/qemu/* "$work/out/qemu/"
 docker run --rm -i --user "$(id -u):$(id -g)" --mount "type=bind,src=$docker_work,dst=/work" \
     -w /work/out/qemu "$image" \
     sh -ec "sh prepare.sh; grep . | xargs -P ${QEMU_JOBS:-4} -L 1 sh run.sh" <<<"$runs"
@@ -75,6 +82,14 @@ check() { # log pattern what
     else
         echo "FAILED: $3 (see $work/out/qemu/$1)"
         status=1
+    fi
+}
+absent() { # log pattern what
+    if grep -aq -- "$2" "$work/out/qemu/$1"; then
+        echo "FAILED: $3 (see $work/out/qemu/$1)"
+        status=1
+    else
+        echo "ok: $3"
     fi
 }
 status=0
@@ -90,13 +105,17 @@ volts='0\.\.0 e-3 V, 825\.\.825 e-3 V, 1650\.\.1650 e-3 V, 3287\.\.3287 e-3 V'
 state() { # pattern
     case $1 in
     "$missing") echo 'missing in 25 frames in a row' ;;
-    *) echo 'fresh in 25 frames in a row, with the right values' ;;
+    "$fresh"*) echo 'fresh in 25 frames in a row, with the right values' ;;
+    *) echo "reads ${1%% *}" ;;
     esac
 }
-frames() { # log what bmp280-pattern pcf8591-pattern tmu-pattern [what the BMP280 is]
-    check "$1" "FRAMES_SLOT bmp280: $3" "$2: the BMP280 ${6:-$(state "$3")}"
+slots() { # log what bmp280-pattern pcf8591-pattern tmu-pattern
+    check "$1" "FRAMES_SLOT bmp280: $3" "$2: the BMP280 $(state "$3")"
     check "$1" "FRAMES_SLOT pcf8591: $4" "$2: the PCF8591 $(state "$4")"
     check "$1" "FRAMES_SLOT tmu: $5" "$2: the thermal unit $(state "$5")"
+}
+frames() { # as slots
+    slots "$@"
     check "$1" 'FRAMES_RESULT: frames=25 gaps=0 malformed=0' "$2: no frame left out"
 }
 # A sleep ended early is one that the timer's measured rate got wrong, and one
@@ -106,51 +125,102 @@ sleeps() { # log what driver number
         "$2: every sleep of the $3 driver ended by the timer, and no push refused"
 }
 
-frames empty.log 'empty bus' "$missing" "$missing" "$missing"
-sleeps empty.log 'empty bus' bmp280 25
-check empty.log 'bmp280: no sample: Bus(Timeout)' \
-    'empty bus: every transfer ends in a timeout'
-check empty.log 'I2C_WAITS: transfers=25 irq=0 expired=25 early=0 polled=0 ' \
-    'empty bus: the timer, not the controller, ended every wait, at its deadline'
+check_images() {
+    frames empty.log 'empty bus' "$missing" "$missing" "$missing"
+    sleeps empty.log 'empty bus' bmp280 25
+    check empty.log 'bmp280: no sample: Bus(Timeout)' \
+        'empty bus: every transfer ends in a timeout'
+    check empty.log 'I2C_WAITS: transfers=25 irq=0 expired=25 early=0 polled=0 ' \
+        'empty bus: the timer, not the controller, ended every wait, at its deadline'
 
-# 5 transfers to start the BMP280 and 3 for each sample, a sleep for its
-# start-up, and one for each sample's time and one for its conversion.
-frames bmp280.log 'BMP280 alone' "$fresh, $air" "$missing" "$missing"
-sleeps bmp280.log 'BMP280 alone' bmp280 51
-check bmp280.log 'I2C_WAITS: transfers=80 irq=0 expired=0 early=0 polled=0 ' \
-    'BMP280 alone: no byte was waited for'
+    # 5 transfers to start the BMP280 and 3 for each sample, a sleep for its
+    # start-up, and one for each sample's time and one for its conversion.
+    frames bmp280.log 'BMP280 alone' "$fresh, $air" "$missing" "$missing"
+    sleeps bmp280.log 'BMP280 alone' bmp280 51
+    check bmp280.log 'I2C_WAITS: transfers=80 irq=0 expired=0 early=0 polled=0 ' \
+        'BMP280 alone: no byte was waited for'
 
-frames two.log 'both sensors' "$fresh, $air" "$fresh, $volts" "$missing"
-sleeps two.log 'both sensors' bmp280 51
-sleeps two.log 'both sensors' pcf8591 25
-check two.log 'I2C_WAITS: transfers=180 irq=0 expired=0 early=0 polled=0 ' \
-    'both sensors: 80 and 100 transfers ran'
+    frames two.log 'both sensors' "$fresh, $air" "$fresh, $volts" "$missing"
+    sleeps two.log 'both sensors' bmp280 51
+    sleeps two.log 'both sensors' pcf8591 25
+    check two.log 'I2C_WAITS: transfers=180 irq=0 expired=0 early=0 polled=0 ' \
+        'both sensors: 80 and 100 transfers ran'
 
-frames two-adc-missing.log 'PCF8591 missing' "$fresh, $air" "$missing" "$missing"
-sleeps two-adc-missing.log 'PCF8591 missing' bmp280 51
-check two-adc-missing.log 'pcf8591: no sample: Bus(Timeout)' \
-    'PCF8591 missing: its transfers end in timeouts'
-check two-adc-missing.log 'I2C_WAITS: transfers=105 irq=0 expired=25 early=0 polled=0 answered=[1-9]' \
-    'PCF8591 missing: 80 transfers of the BMP280 ran, and calls were answered while the others hung'
+    frames two-adc-missing.log 'PCF8591 missing' "$fresh, $air" "$missing" "$missing"
+    sleeps two-adc-missing.log 'PCF8591 missing' bmp280 51
+    check two-adc-missing.log 'pcf8591: no sample: Bus(Timeout)' \
+        'PCF8591 missing: its transfers end in timeouts'
+    check two-adc-missing.log 'I2C_WAITS: transfers=105 irq=0 expired=25 early=0 polled=0 answered=[1-9]' \
+        'PCF8591 missing: 80 transfers of the BMP280 ran, and calls were answered while the others hung'
 
-frames three-no-unit.log 'all three drivers' "$fresh, $air" "$fresh, $volts" "$missing"
-check three-no-unit.log 'tmu: no sample: NotReady' \
-    'all three drivers: the thermal unit, which QEMU does not have, is never ready'
+    frames three-no-unit.log 'all three drivers' "$fresh, $air" "$fresh, $volts" "$missing"
+    check three-no-unit.log 'tmu: no sample: NotReady' \
+        'all three drivers: the thermal unit, which QEMU does not have, is never ready'
 
-# 41 bytes to start the BMP280, 16 for each of its samples and 20 for each of
-# the PCF8591's.
-three='all three sensors, bytes that take 90 us'
-frames three.log "$three" "$fresh, $air" "$fresh, $volts" "$fresh, $chip"
-sleeps three.log "$three" bmp280 51
-sleeps three.log "$three" pcf8591 25
-sleeps three.log "$three" tmu 25
-check three.log 'I2C_WAITS: transfers=180 irq=941 expired=0 early=0 polled=0 answered=[1-9]' \
-    "$three: the interrupt ended the wait for each, and calls were answered meanwhile"
+    # 41 bytes to start the BMP280, 16 for each of its samples and 20 for each of
+    # the PCF8591's.
+    three='all three sensors, bytes that take 90 us'
+    frames three.log "$three" "$fresh, $air" "$fresh, $volts" "$fresh, $chip"
+    sleeps three.log "$three" bmp280 51
+    sleeps three.log "$three" pcf8591 25
+    sleeps three.log "$three" tmu 25
+    check three.log 'I2C_WAITS: transfers=180 irq=941 expired=0 early=0 polled=0 answered=[1-9]' \
+        "$three: the interrupt ended the wait for each, and calls were answered meanwhile"
 
-# The BMP280 driver's transfers each wait for one that hangs, so its first
-# sample, which has the start-up before it, misses its frame.
-frames flood.log 'PCF8591 driver flooding' "-F\{24\} age [2-5]....\.\.[2-5].... us, $air" "$missing" "$missing" \
-    'missing in the first frame, then fresh in 24, with the right values'
-check flood.log 'FLOOD_RESULT: calls=[1-9][0-9]\{3,\} transfers=[1-9][0-9]\+ wrong=0 ' \
-    'PCF8591 driver flooding: over 1000 calls, each answered as promised'
+    # The BMP280 driver's transfers each wait for one that hangs, so its first
+    # sample, which has the start-up before it, misses its frame.
+    frames flood.log 'PCF8591 driver flooding' "-F\{24\} age [2-5]....\.\.[2-5].... us, $air" \
+        '[12]\{25\} age none us' "$fresh, $chip"
+    check flood.log 'FLOOD_RESULT: calls=[1-9][0-9]\{3,\} transfers=[1-9][0-9]\+ wrong=0 ' \
+        'PCF8591 driver flooding: over 1000 calls, each answered as promised'
+}
+
+# Each image of qemu/faults.txt, whose names these are.
+check_faults() {
+    local name ends
+    # A slot whose driver gave 10 samples and then no more: fresh, stale until
+    # the last is 5 periods old, missing.
+    ends='F\{10\}S\{4\}-\{11\} age .* us'
+    # What each driver prints once: it goes on, and matrix answers its pushes.
+    goes_on() { # log what driver
+        check "$1" "$3: after 25 samples: refused=0 " "$2: the $3 driver goes on, and its pushes are taken"
+    }
+
+    # One driver goes wrong, and the other two notice nothing.
+    for name in bmp280-stops bmp280-spins; do
+        frames $name.log $name "$ends, $air" "$fresh, $volts" "$fresh, $chip"
+    done
+    frames pcf8591-leaves.log pcf8591-leaves "$fresh, $air" "$ends, $volts" "$fresh, $chip"
+    for name in tmu-stops tmu-spins; do
+        frames $name.log $name "$fresh, $air" "$fresh, $volts" "$ends, $chip"
+    done
+    # Good, then 9 lies, each refused for its reason, in a circle.
+    frames pcf8591-lies.log pcf8591-lies "$fresh, $air" \
+        "F112233455F112233455F1122 age .* us$(printf ', 1650..1650 e-3 V%.0s' 1 2 3 4)" "$fresh, $chip"
+    check pcf8591-lies.log 'LIAR_RESULT: pushes=25 wrong=0' \
+        'pcf8591-lies: each push got the answer it should'
+
+    # The bus is held low from some point on. What is not on it goes on.
+    frames i2c-stuck.log i2c-stuck 'F\{9\}S\{4\}-\{12\} age .* us' "$ends" "$fresh, $chip"
+
+    # Everything rests on timer: silence, and nothing worse.
+    check timer-stops.log 'faulting PD: timer' 'timer-stops: the timer domain has stopped'
+    absent timer-stops.log 'FRAMES\|I2C_WAITS\|after 25' 'timer-stops: nothing is printed any more'
+
+    # Without matrix there are no frames, and the consumer notices.
+    slots matrix-stops.log matrix-stops 'F\{9\}\.\{16\} age .* us' \
+        'F\{9\}\.\{16\} age .* us' 'F\{9\}\.\{16\} age .* us'
+    check matrix-stops.log 'FRAMES_STOPPED: none for 500 ms' 'matrix-stops: the consumer says so'
+
+    # Nobody waits for the consumer.
+    check consumer-stops.log 'faulting PD: consumer' 'consumer-stops: the consumer has stopped'
+    for name in bmp280 pcf8591 tmu; do
+        goes_on consumer-stops.log consumer-stops $name
+    done
+    slots consumer-sleeps.log consumer-sleeps "$fresh, $air" "$fresh, $volts" "$fresh, $chip"
+    check consumer-sleeps.log 'FRAMES_RESULT: frames=25 gaps=10 malformed=0' \
+        'consumer-sleeps: 10 frames closed while it slept, and were not kept for it'
+}
+
+"check_$suite"
 exit $status

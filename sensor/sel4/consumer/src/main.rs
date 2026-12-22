@@ -11,8 +11,11 @@
 #![no_std]
 #![no_main]
 
+mod faults;
+
 use core::fmt;
 
+use pd_common::fault::{self, Fault};
 use pd_common::{
     CONSUMER_TO_I2C, CONSUMER_TO_MATRIX, CONSUMER_TO_TIMER, CounterClock, SLOT_NAMES, SLOTS,
     TimerClient, i2c_counts, wait_input,
@@ -29,8 +32,9 @@ const FRAMES: usize = 25;
 
 /// One slot over the frames of a report.
 struct Seen {
-    /// `F` fresh, `S` stale, `-` missing, `R` refused; `.` for a frame that
-    /// was malformed or did not come.
+    /// `F` fresh, `S` stale, `-` missing, a digit refused, the last
+    /// [`Refusal`](sensor_matrix::Refusal); `.` for a frame that was malformed
+    /// or did not come.
     states: [u8; FRAMES],
     /// Lowest and highest age of a sample shown, in microseconds.
     age: Range<u128>,
@@ -75,7 +79,7 @@ impl Seen {
             Slot::Missing => b'-',
             Slot::Fresh(_) => b'F',
             Slot::Stale(_) => b'S',
-            Slot::Refused { .. } => b'R',
+            Slot::Refused { last, .. } => b'0' + last as u8,
         };
         if let Some(age) = frame.age(slot) {
             self.age.add(age.as_micros());
@@ -125,6 +129,7 @@ fn init() -> Never {
     let timer = TimerClient::new(CONSUMER_TO_TIMER);
     // The number of the last frame, and whether its followers stay away.
     let (mut last, mut silent) = (None, false);
+    let (mut slept, mut flooding) = (false, false);
     loop {
         let mut seen = [const { Seen::NONE }; SLOTS];
         let (mut frames, mut gaps, mut malformed) = (0, 0, 0);
@@ -135,7 +140,12 @@ fn init() -> Never {
             if let Some(t) = limit.filter(|_| !silent) {
                 timer.set(t);
             }
-            let signals = wait_input();
+            let signals = if flooding {
+                faults::flood(&clock, &timer, last);
+                1 << CONSUMER_TO_MATRIX.index()
+            } else {
+                wait_input()
+            };
             if signals & (1 << CONSUMER_TO_MATRIX.index()) == 0 {
                 if silent || limit.is_none_or(|t| clock.now() < t) {
                     continue;
@@ -160,6 +170,14 @@ fn init() -> Never {
                 seen.add(frames, &frame, slot);
             }
             frames += 1;
+            match fault::event(&[Fault::Stop, Fault::Spin, Fault::Sleep, Fault::Flood]) {
+                Some(Fault::Sleep) if !slept => {
+                    slept = true;
+                    faults::sleep();
+                }
+                Some(Fault::Flood) => flooding = true,
+                _ => {}
+            }
         }
         for (name, seen) in SLOT_NAMES.iter().zip(&seen) {
             seen.print(name);

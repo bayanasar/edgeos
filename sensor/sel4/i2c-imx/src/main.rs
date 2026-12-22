@@ -22,6 +22,7 @@ use core::cell::{Cell, RefCell};
 use core::ptr::NonNull;
 use core::time::Duration;
 
+use pd_common::fault::{self, Fault};
 use pd_common::{
     BMP280_ADDR, CounterClock, I2C_FROM_BMP280, I2C_FROM_CONSUMER, I2C_FROM_PCF8591, I2C_IRQ,
     I2C_TO_TIMER, I2cCounts, OP_I2C_COUNTS, PCF8591_ADDR, Timeout, TimerClient,
@@ -145,6 +146,7 @@ impl Wait for IrqWait<'_> {
     fn wait(&mut self, clock: &impl Clock, deadline: Instant) -> Result<(), BusError> {
         #[cfg(feature = "byte-time")]
         self.byte_time(clock);
+        fault::event(&[Fault::Stop, Fault::Spin]);
         self.ack();
         // Whether the timer's signal woke this wait last time round: the
         // clock reading that follows says whether it was early.

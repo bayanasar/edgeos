@@ -7,8 +7,10 @@
 #                         two-sensors.img from two-sensors.system and
 #                         matrix.img from matrix.system; in WORK/out/qemu-only,
 #                         images for qemu.sh alone
+#   build.sh faults WORK  after image, in WORK/out/faults, the images that
+#                         qemu/faults.txt lists, for qemu.sh WORK faults
 #
-# Both steps run in the pinned seL4 build image. WORK holds the sources,
+# All steps run in the pinned seL4 build image. WORK holds the sources,
 # a Rust toolchain of its own and the outputs; nothing is installed on the
 # host. Environment: DOCKER_WORKSPACE (WORK as the Docker daemon sees it,
 # if different), BUILD_JOBS.
@@ -27,7 +29,7 @@ config=debug
 rust_sel4_rev=$(sed -n 's/^sel4 = .*rev = "\([0-9a-f]*\)".*/\1/p' "$script_dir/Cargo.toml")
 
 usage() {
-    echo "usage: $0 sdk|image WORK" >&2
+    echo "usage: $0 sdk|image|faults WORK" >&2
     exit 2
 }
 [[ $# -eq 2 ]] || usage
@@ -53,6 +55,35 @@ fetch() { # url rev dir
     git -C "$work/$3" clean -qfdx
 }
 
+sdk=/work/microkit/release/microkit-sdk-2.3.0
+
+# Puts the sources where the container sees them.
+stage() {
+    [[ -x $work/microkit/release/microkit-sdk-2.3.0/bin/microkit ]] || {
+        echo "No SDK in $work: run '$0 sdk $work' first" >&2
+        exit 1
+    }
+    rm -rf -- "$work/src" && mkdir -p -- "$work/src" "$work/out"
+    # -m: staged files are new, whatever their age. Cargo goes by time alone, so
+    # after a change was undone it would keep the binary that still has it.
+    tar -C "$(dirname -- "$sensor_dir")" --exclude=target -cf - sensor | tar -C "$work/src" -xmf -
+}
+
+# What the scripts in the container share.
+helpers="
+    RUST_SEL4_REV=${rust_sel4_rev:0:7}
+    domains() { # artifact-dir cargo-option...
+        dir=\$1; shift
+        SEL4_INCLUDE_DIRS=$sdk/board/$board/$config/include \
+            cargo build --release --locked --target-dir /work/target --artifact-dir \$dir \"\$@\"
+    }
+    pack() { # system-file image domain-dir...
+        system=\$1 img=\$2; shift 2
+        $sdk/bin/microkit \$system --search-path \"\$@\" --board $board --config $config \
+            -r /work/out/\$img.txt -o /work/out/\$img.img
+    }
+"
+
 case $action in
 sdk)
     fetch https://github.com/seL4/microkit.git "$microkit_rev" microkit
@@ -74,25 +105,12 @@ sdk)
     "
     ;;
 image)
-    sdk=/work/microkit/release/microkit-sdk-2.3.0
-    [[ -x $work/microkit/release/microkit-sdk-2.3.0/bin/microkit ]] || {
-        echo "No SDK in $work: run '$0 sdk $work' first" >&2
-        exit 1
-    }
-    rm -rf -- "$work/src" && mkdir -p -- "$work/src" "$work/out"
-    # -m: staged files are new, whatever their age. Cargo goes by time alone, so
-    # after a change was undone it would keep the binary that still has it.
-    tar -C "$(dirname -- "$sensor_dir")" --exclude=target -cf - sensor | tar -C "$work/src" -xmf -
-    "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "
-        domains() { # artifact-dir cargo-option...
-            dir=\$1; shift
-            SEL4_INCLUDE_DIRS=$sdk/board/$board/$config/include \
-                cargo build --release --locked --target-dir /work/target --artifact-dir \$dir \"\$@\"
-        }
-        domains /work/out --workspace --exclude pd-flood
+    stage
+    "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers"'
+        domains /work/out --workspace --exclude pd-flood --exclude pd-liar
         domains /work/out/qemu-only -p pd-i2c-imx --features byte-time
         domains /work/out/qemu-only -p pd-tmu --features stand-in
-        # In the PCF8591 driver's place, in the system file that ships.
+        # In place of the PCF8591 driver, in a system file that ships.
         domains /work/out/qemu-only/flood -p pd-flood
         mv /work/out/qemu-only/flood/flood.elf /work/out/qemu-only/flood/pcf8591.elf
         # pd-common waits on the input endpoint by slot number, which neither
@@ -102,29 +120,60 @@ image)
         # first: a glob for the files can match more than one checkout in a
         # CARGO_HOME that persists across builds.
         confirm() { # text file...
-            t=\$1; shift
-            grep -qsF \"\$t\" \"\$@\" || {
-                echo \"could not confirm the Microkit input endpoint is in slot 1 (checked \$*):\" \\
-                    \"change INPUT in common/src/lib.rs if it has moved\" >&2
+            t=$1; shift
+            grep -qsF "$t" "$@" || {
+                echo "could not confirm the Microkit input endpoint is in slot 1 (checked $*):" \
+                    "change INPUT in common/src/lib.rs if it has moved" >&2
                 exit 1
             }
         }
-        confirm 'PD_INPUT_CAP_IDX: u64 = 1;' /work/microkit/tool/microkit/src/capdl/builder.rs
-        confirm 'INPUT_CAP: sel4::cap::Endpoint = sel4::Cap::from_bits(1);' \
-            /work/toolchains/cargo/git/checkouts/rust-sel4-*/${rust_sel4_rev:0:7}/crates/sel4-microkit/base/src/ipc.rs
-        pack() { # system-file image domain-dir...
-            system=\$1 img=\$2; shift 2
-            $sdk/bin/microkit \$system --search-path \"\$@\" --board $board --config $config \
-                -r /work/out/\$img.txt -o /work/out/\$img.img
-        }
+        confirm "PD_INPUT_CAP_IDX: u64 = 1;" /work/microkit/tool/microkit/src/capdl/builder.rs
+        confirm "INPUT_CAP: sel4::cap::Endpoint = sel4::Cap::from_bits(1);" \
+            /work/toolchains/cargo/git/checkouts/rust-sel4-*/"$RUST_SEL4_REV"/crates/sel4-microkit/base/src/ipc.rs
         pack rsb3720.system sensor /work/out
         pack two-sensors.system two-sensors /work/out
         pack matrix.system matrix /work/out
         pack matrix.system qemu-only/matrix /work/out/qemu-only /work/out
-        pack two-sensors.system qemu-only/flood \
+        pack matrix.system qemu-only/flood \
             /work/out/qemu-only/flood /work/out/qemu-only /work/out
-    "
+    '
     echo "Images: $work/out/"{sensor,two-sensors,matrix}.img
+    ;;
+faults)
+    [[ -f $work/out/qemu-only/i2c-imx.elf ]] || {
+        echo "No $work/out/qemu-only/i2c-imx.elf: run '$0 image $work' first" >&2
+        exit 1
+    }
+    stage
+    # The domain that goes wrong is built with the feature fault. All others in
+    # its image are those of out/qemu-only/matrix.img.
+    "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers"'
+        out=/work/out/faults
+        rm -rf $out
+        domains $out/programs --workspace --exclude pd-flood \
+            --features pd-common/fault,pd-i2c-imx/byte-time,pd-tmu/stand-in
+        # Two little-endian words, for PLAN in common/src/fault.rs.
+        plan() { # fault event
+            case $1 in
+            stop) n=1 ;; spin) n=2 ;; leave) n=3 ;; sleep) n=4 ;; flood) n=5 ;; stuck) n=6 ;;
+            *) echo "no fault $1" >&2; exit 1 ;;
+            esac
+            python3 -c "import struct, sys
+sys.stdout.buffer.write(struct.pack(\"<2I\", $n, $2))"
+        }
+        grep "^[^#]" qemu/faults.txt | while read -r name domain fault event; do
+            mkdir $out/$name
+            if [ $fault = liar ]; then
+                cp $out/programs/liar.elf $out/$name/$domain.elf
+            else
+                plan $fault $event > $out/$name/plan
+                aarch64-linux-gnu-objcopy --update-section .fault=$out/$name/plan \
+                    $out/programs/$domain.elf $out/$name/$domain.elf
+            fi
+            pack matrix.system faults/$name $out/$name /work/out/qemu-only /work/out
+        done
+    '
+    echo "Images: $work/out/faults"
     ;;
 *) usage ;;
 esac

@@ -15,6 +15,7 @@
 use core::ptr::NonNull;
 use core::time::Duration;
 
+use pd_common::fault::{self, Fault};
 use pd_common::{
     CounterClock, ERR_REQUEST, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, TIMEOUT_PASSED,
     TIMER_FROM_BMP280, TIMER_FROM_CONSUMER, TIMER_FROM_I2C, TIMER_FROM_MATRIX, TIMER_FROM_PCF8591,
@@ -164,6 +165,7 @@ impl Handler for HandlerImpl {
         channel: Channel,
         msg_info: MessageInfo,
     ) -> Result<MessageInfo, Self::Error> {
+        fault::event(&[Fault::Stop, Fault::Spin]);
         let client = CLIENTS.iter().position(|c| *c == channel);
         if client.is_none() && channel != TIMER_FROM_I2C {
             return Ok(MessageInfo::new(ERR_REQUEST, 0));

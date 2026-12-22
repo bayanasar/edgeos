@@ -11,6 +11,7 @@
 #![no_std]
 #![no_main]
 
+use pd_common::fault::{self, Fault};
 use pd_common::{
     BMP280_ID, CounterClock, MATRIX_FROM_BMP280, MATRIX_FROM_PCF8591, MATRIX_FROM_TMU,
     MATRIX_TO_CONSUMER, MATRIX_TO_TIMER, PCF8591_ID, SLOTS, TMU_ID, Timeout, TimerClient,
@@ -87,6 +88,7 @@ impl HandlerImpl {
     /// After every event: if it closed a frame, tells the consumer.
     fn after_event(&mut self) {
         if self.matrix.take_closed() {
+            fault::event(&[Fault::Stop, Fault::Spin]);
             self.wake_for_next();
             // One signal is enough for a frame that closed meanwhile: only the
             // newest is there to fetch.

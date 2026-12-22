@@ -9,13 +9,17 @@
 //! time, answering the calls that come. The controller's own interrupt still
 //! ends the wait: it is not acknowledged until the time is over, and then
 //! comes again, because its line is still raised.
+//!
+//! With [`Fault::Stuck`] planned, the bus stops reading busy at some point, as
+//! if a chip held its data line down: every start then waits in vain.
 
 use core::time::Duration;
 
+use pd_common::fault::{self, Fault};
 use pd_common::{I2C_IRQ, I2C_TO_TIMER, Timeout};
 use sel4_microkit::ipc::{self, Event};
 use sensor_core::bus::Clock;
-use sensor_imx_i2c::{I2DR, I2SR, I2SR_IIF, Regs};
+use sensor_imx_i2c::{I2DR, I2SR, I2SR_IBB, I2SR_IIF, Regs};
 
 use crate::{Deadline, IrqWait};
 
@@ -43,6 +47,7 @@ impl<R: Regs> Regs for HideCompletion<R> {
         let value = self.regs.read(offset);
         match offset {
             I2DR => self.started = true,
+            I2SR if fault::event(&[Fault::Stuck]).is_some() => return value & !I2SR_IBB,
             I2SR if core::mem::take(&mut self.started) => return value & !I2SR_IIF,
             _ => {}
         }

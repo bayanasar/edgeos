@@ -10,6 +10,10 @@ test = false
 bench = false
 doctest = false
 
+[features]
+# For QEMU only, never for the board: see src/fault.rs.
+fault = []
+
 [dependencies]
 sel4.workspace = true
 sel4-microkit.workspace = true

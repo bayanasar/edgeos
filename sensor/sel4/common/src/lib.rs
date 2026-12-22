@@ -8,6 +8,7 @@
 #![no_std]
 
 pub mod driver;
+pub mod fault;
 
 use core::arch::asm;
 use core::cell::Cell;
@@ -191,6 +192,7 @@ impl I2c for I2cClient {
         with_msg_regs_mut(|mrs| mrs[..n].copy_from_slice(&words[..n]));
         let reply = self.channel.pp_call(MessageInfo::new(I2C_SUBMIT, n));
         status_from_label(reply.label())?;
+        fault::event(&[fault::Fault::Leave]);
         loop {
             // The timer's signal can only be left from an earlier sleep here.
             while wait_input() & (1 << self.channel.index()) == 0 {}
