@@ -17,6 +17,9 @@
 #   controller domain never has to block for an interrupt.
 # - Its GPT runs the oscillator source at 16 MHz and ignores the oscillator
 #   prescaler; the timer domain measures the rate in any case.
+# - Its time is counted in instructions, 2 ns each (-icount), so a busy host
+#   cannot make a transfer miss its deadline and two runs of one image print
+#   the same. It says nothing about how fast the board is.
 # The BMP280 is QEMU's at24c EEPROM holding a module's registers, the same
 # as in sensor-imx-i2c's tests: it answers the driver's register reads and
 # ignores conversions.
@@ -52,7 +55,7 @@ PY
         log=$1; shift
         : > "$log"
         timeout 60 qemu-system-aarch64 -M imx8mp-evk -m 6G -display none -monitor none \
-            -serial null -serial null -serial stdio \
+            -icount shift=1,sleep=off -serial null -serial null -serial stdio \
             -kernel gic-shim.uimg -dtb memory.dtb \
             -device loader,file=/work/out/sensor.img,addr=0x41000000,force-raw=on "$@" \
             >> "$log" 2>&1 &
