@@ -198,8 +198,6 @@ dependencies = [
  "pd-common",
  "sel4-microkit",
  "sensor-bmp280",
- "sensor-core",
- "sensor-wire",
 ]
 
 [[package]]
@@ -208,7 +206,6 @@ version = "0.1.0"
 dependencies = [
  "sel4",
  "sel4-microkit",
- "sensor-bmp280",
  "sensor-core",
  "sensor-matrix",
  "sensor-wire",
@@ -221,7 +218,7 @@ dependencies = [
  "pd-common",
  "sel4-microkit",
  "sensor-core",
- "sensor-wire",
+ "sensor-matrix",
 ]
 
 [[package]]
@@ -232,16 +229,6 @@ dependencies = [
  "sel4-microkit",
  "sensor-core",
  "sensor-wire",
-]
-
-[[package]]
-name = "pd-frames"
-version = "0.1.0"
-dependencies = [
- "pd-common",
- "sel4-microkit",
- "sensor-core",
- "sensor-matrix",
 ]
 
 [[package]]

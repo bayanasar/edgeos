@@ -10,8 +10,8 @@ RP2040 transport (`rp2040/README.md`) but have run on no real sensor; the
 rotary encoder is tested against the fake bus only. On
 seL4, the BMP280 driver and an i.MX I2C controller driver, each in an
 isolated Microkit domain, sampled a BMP280 on an RSB-3720; with the PCF8591
-driver as a second client of the bus they have run in QEMU only
-(`sel4/README.md`).
+driver as a second client of the bus, and frames made of both sensors'
+samples, they have run in QEMU only (`sel4/README.md`).
 
 | Crate | What it is |
 |---|---|

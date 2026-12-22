@@ -2,11 +2,9 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!--
   rsb3720.system with a second client of the bus: pcf8591, which drives a
-  PCF8591 on the same I2C4 and serves no one. It pushes its samples to matrix,
-  and frames fetches the frames that matrix makes of them. What is said there
-  about the servers, their CLIENTS tables, the priorities and the drivers'
-  budgets holds here too. matrix is a server like them, and its table is
-  DRIVERS.
+  PCF8591 on the same I2C4 and pushes its samples to matrix as bmp280 does.
+  What is said there about the servers, their tables, the priorities and the
+  budgets holds here too.
 -->
 <system>
     <memory_region name="i2c4_regs" size="0x1000" phys_addr="0x30a50000" />
@@ -36,12 +34,8 @@
         <program_image path="pcf8591.elf" />
     </protection_domain>
 
-    <protection_domain name="consumer" priority="100">
+    <protection_domain name="consumer" priority="100" budget="100" period="1000">
         <program_image path="consumer.elf" />
-    </protection_domain>
-
-    <protection_domain name="frames" priority="100">
-        <program_image path="frames.elf" />
     </protection_domain>
 
     <channel>
@@ -50,28 +44,23 @@
     </channel>
 
     <channel>
-        <end pd="bmp280" id="2" pp="true" notify="false" />
-        <end pd="timer" id="2" />
-    </channel>
-
-    <channel>
-        <end pd="pcf8591" id="2" pp="true" notify="false" />
-        <end pd="timer" id="3" />
-    </channel>
-
-    <channel>
         <end pd="matrix" id="3" pp="true" notify="false" />
         <end pd="timer" id="4" />
     </channel>
 
     <channel>
-        <end pd="frames" id="1" pp="true" notify="false" />
-        <end pd="timer" id="6" />
+        <end pd="bmp280" id="0" pp="true" notify="false" />
+        <end pd="i2c_imx" id="0" />
     </channel>
 
     <channel>
-        <end pd="bmp280" id="0" pp="true" notify="false" />
-        <end pd="i2c_imx" id="0" />
+        <end pd="bmp280" id="1" pp="true" notify="false" />
+        <end pd="matrix" id="0" notify="false" />
+    </channel>
+
+    <channel>
+        <end pd="bmp280" id="2" pp="true" notify="false" />
+        <end pd="timer" id="2" />
     </channel>
 
     <channel>
@@ -85,12 +74,22 @@
     </channel>
 
     <channel>
-        <end pd="frames" id="0" pp="true" notify="false" />
-        <end pd="matrix" id="4" />
+        <end pd="pcf8591" id="2" pp="true" notify="false" />
+        <end pd="timer" id="3" />
     </channel>
 
     <channel>
         <end pd="consumer" id="0" pp="true" notify="false" />
-        <end pd="bmp280" id="1" notify="false" />
+        <end pd="matrix" id="4" />
+    </channel>
+
+    <channel>
+        <end pd="consumer" id="1" pp="true" notify="false" />
+        <end pd="timer" id="6" />
+    </channel>
+
+    <channel>
+        <end pd="consumer" id="2" pp="true" notify="false" />
+        <end pd="i2c_imx" id="4" notify="false" />
     </channel>
 </system>

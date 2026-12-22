@@ -1,70 +1,181 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! Asks the BMP280 domain for samples and reports each one, then has it print
-//! how its sleeps and the controller domain's waits ended, then prints a
-//! summary line a test harness can match.
+//! The consumer of the matrix's frames. It fetches each one when the matrix's
+//! domain signals that it has closed, and after every 25 prints what was in
+//! them: for each slot one letter a frame, the ages of its samples, and the
+//! lowest and highest value of each channel. Then it prints the counts that
+//! the I2C controller's domain keeps of its transfers.
+//!
+//! It asks the timer's domain to wake it if frames stay away, because the
+//! matrix's domain cannot say that it has stopped. It then prints what it has.
 
 #![no_std]
 #![no_main]
 
-use core::time::Duration;
+use core::fmt;
 
-use pd_common::{CONSUMER_TO_BMP280, CounterClock, OP_READ_SAMPLE, OP_REPORT};
-use sel4_microkit::{MessageInfo, NullHandler, debug_println, protection_domain, with_msg_regs};
+use pd_common::{
+    CONSUMER_TO_I2C, CONSUMER_TO_MATRIX, CONSUMER_TO_TIMER, CounterClock, SLOT_NAMES, SLOTS,
+    TimerClient, i2c_counts, wait_input,
+};
+use sel4_microkit::{
+    MessageInfo, Never, debug_print, debug_println, protection_domain, with_msg_regs,
+};
 use sensor_core::bus::Clock;
-use sensor_wire::{SAMPLE_WORDS, sample_from_words};
+use sensor_core::sample::{MAX_CHANNELS, Unit};
+use sensor_matrix::{Frame, MATRIX_FETCH, PERIOD, STALE_PERIODS, Slot};
 
-const REQUESTS: u32 = 5;
-const INTERVAL: Duration = Duration::from_millis(100);
-/// Bus error codes as [`pd_common::sample_status`] reports them.
-const NAK: u64 = 0x100 + 2;
-const TIMEOUT: u64 = 0x100 + 1;
+/// Frames to a report.
+const FRAMES: usize = 25;
 
-#[protection_domain]
-fn init() -> NullHandler {
-    let clock = CounterClock::new();
-    let (mut samples, mut nak, mut timeout, mut other) = (0, 0, 0, 0);
-    for i in 0..REQUESTS {
-        let start = clock.now();
-        let reply = CONSUMER_TO_BMP280.pp_call(MessageInfo::new(OP_READ_SAMPLE, 0));
-        let took_us = clock.now().saturating_duration_since(start).as_micros();
-        match reply.label() {
-            0 if reply.count() == SAMPLE_WORDS => {
-                let sample = with_msg_regs(|mrs| sample_from_words(&mrs[..SAMPLE_WORDS]));
-                match sample.as_ref().and_then(|s| s.channels().map(|c| (s, c))) {
-                    Some((s, ch)) if ch.len() == 2 => {
-                        samples += 1;
-                        debug_println!(
-                            "consumer: request {i}: seq {} pressure {}e{} Pa temperature {}e{} C ({took_us} us)",
-                            s.seq,
-                            ch[0].value,
-                            ch[0].exp,
-                            ch[1].value,
-                            ch[1].exp
-                        );
-                    }
-                    _ => {
-                        other += 1;
-                        debug_println!("consumer: request {i}: malformed sample");
-                    }
-                }
-            }
-            label => {
-                match label {
-                    NAK => nak += 1,
-                    TIMEOUT => timeout += 1,
-                    _ => other += 1,
-                }
-                debug_println!("consumer: request {i}: error {label:#x} ({took_us} us)");
-            }
-        }
-        if let Some(t) = clock.now().checked_add(INTERVAL) {
-            clock.sleep_until(t);
+/// One slot over the frames of a report.
+struct Seen {
+    /// `F` fresh, `S` stale, `-` missing, `R` refused; `.` for a frame that
+    /// was malformed or did not come.
+    states: [u8; FRAMES],
+    /// Lowest and highest age of a sample shown, in microseconds.
+    age: Range<u128>,
+    /// Lowest and highest value of each channel in use, with its exponent and
+    /// unit.
+    values: [(Range<i32>, i8, u16); MAX_CHANNELS],
+    channels: usize,
+}
+
+/// The lowest and the highest of what it was given.
+#[derive(Clone, Copy)]
+struct Range<T>(Option<(T, T)>);
+
+impl<T: Ord + Copy> Range<T> {
+    const NONE: Self = Range(None);
+
+    fn add(&mut self, v: T) {
+        let (low, high) = self.0.unwrap_or((v, v));
+        self.0 = Some((low.min(v), high.max(v)));
+    }
+}
+
+impl<T: fmt::Display> fmt::Display for Range<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Some((low, high)) => write!(f, "{low}..{high}"),
+            None => write!(f, "none"),
         }
     }
-    // Printing takes milliseconds, so it stays outside the timed requests.
-    CONSUMER_TO_BMP280.pp_call(MessageInfo::new(OP_REPORT, 0));
-    debug_println!(
-        "SENSOR_RESULT: samples={samples} nak={nak} timeout={timeout} other={other} of {REQUESTS}"
-    );
-    NullHandler::new()
+}
+
+impl Seen {
+    const NONE: Self = Seen {
+        states: [b'.'; FRAMES],
+        age: Range::NONE,
+        values: [(Range::NONE, 0, 0); MAX_CHANNELS],
+        channels: 0,
+    };
+
+    fn add(&mut self, i: usize, frame: &Frame<SLOTS>, slot: usize) {
+        self.states[i] = match frame.slots[slot] {
+            Slot::Missing => b'-',
+            Slot::Fresh(_) => b'F',
+            Slot::Stale(_) => b'S',
+            Slot::Refused { .. } => b'R',
+        };
+        if let Some(age) = frame.age(slot) {
+            self.age.add(age.as_micros());
+        }
+        let sample = frame.slots[slot].sample();
+        if let Some(ch) = sample.and_then(|s| s.channels()) {
+            self.channels = ch.len();
+            for ((range, exp, unit), c) in self.values.iter_mut().zip(ch) {
+                range.add(c.value);
+                (*exp, *unit) = (c.exp, c.unit);
+            }
+        }
+    }
+
+    fn print(&self, name: &str) {
+        let states = core::str::from_utf8(&self.states).unwrap_or("?");
+        debug_print!("FRAMES_SLOT {name}: {states} age {} us", self.age);
+        for (range, exp, unit) in &self.values[..self.channels] {
+            debug_print!(", {range} e{exp} {}", symbol(*unit));
+        }
+        debug_println!();
+    }
+}
+
+fn symbol(unit: u16) -> &'static str {
+    match Unit::from_u16(unit) {
+        Some(Unit::Pascal) => "Pa",
+        Some(Unit::DegC) => "C",
+        Some(Unit::Volt) => "V",
+        _ => "?",
+    }
+}
+
+/// The matrix's newest frame, or `None` if it gives none or one that makes no
+/// sense.
+fn fetch() -> Option<Frame<SLOTS>> {
+    let reply = CONSUMER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_FETCH, 0));
+    if reply.label() != 0 {
+        return None;
+    }
+    with_msg_regs(|mrs| Frame::from_words(&mrs[..reply.count()]))
+}
+
+#[protection_domain]
+fn init() -> Never {
+    let clock = CounterClock::new();
+    let timer = TimerClient::new(CONSUMER_TO_TIMER);
+    // The number of the last frame, and whether its followers stay away.
+    let (mut last, mut silent) = (None, false);
+    loop {
+        let mut seen = [const { Seen::NONE }; SLOTS];
+        let (mut frames, mut gaps, mut malformed) = (0, 0, 0);
+        while frames < FRAMES {
+            // Once they have stayed away, there is nothing to say until they
+            // are back.
+            let limit = clock.now().checked_add(PERIOD * STALE_PERIODS);
+            if let Some(t) = limit.filter(|_| !silent) {
+                timer.set(t);
+            }
+            let signals = wait_input();
+            if signals & (1 << CONSUMER_TO_MATRIX.index()) == 0 {
+                if silent || limit.is_none_or(|t| clock.now() < t) {
+                    continue;
+                }
+                silent = true;
+                break;
+            }
+            silent = false;
+            let Some(frame) = fetch() else {
+                malformed += 1;
+                frames += 1;
+                continue;
+            };
+            // A signal can be left from a frame already fetched.
+            let ahead = last.map_or(1, |n| frame.number.wrapping_sub(n));
+            if ahead == 0 {
+                continue;
+            }
+            gaps += ahead - 1;
+            last = Some(frame.number);
+            for (slot, seen) in seen.iter_mut().enumerate() {
+                seen.add(frames, &frame, slot);
+            }
+            frames += 1;
+        }
+        for (name, seen) in SLOT_NAMES.iter().zip(&seen) {
+            seen.print(name);
+        }
+        if let Some(counts) = i2c_counts(CONSUMER_TO_I2C) {
+            debug_println!("I2C_WAITS: {counts}");
+        }
+        debug_println!("FRAMES_RESULT: frames={frames} gaps={gaps} malformed={malformed}");
+        if silent {
+            debug_println!(
+                "FRAMES_STOPPED: none for {} ms",
+                (PERIOD * STALE_PERIODS).as_millis()
+            );
+        }
+        // Printing takes longer than a period on the board. What it missed is
+        // no gap in the frames.
+        last = None;
+    }
 }

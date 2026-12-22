@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: BSD-3-Clause
 # Run the images from build.sh image WORK on QEMU's imx8mp-evk, with nothing,
-# one sensor or both on I2C4, and check the summaries they print.
+# one sensor or both on I2C4, and check the frames that the consumer prints.
 #
 #   qemu.sh WORK
 #
@@ -82,7 +82,7 @@ PY
             >> "$log" 2>&1 &
         qemu=$!
         while kill -0 $qemu 2>/dev/null && [ $summaries -gt \
-            "$(grep -acE "SENSOR_RESULT: .* of 5|FLOOD_RESULT: .* in 250 ms|FRAMES_RESULT: .* malformed=" "$log")" ]; do
+            "$(grep -acE "FLOOD_RESULT: .* in 250 ms|FRAMES_RESULT: .* malformed=" "$log")" ]; do
             sleep 0.2
         done
         { kill $qemu && wait $qemu; } 2>/dev/null || true
@@ -94,10 +94,10 @@ PY
         -device $eeprom,address=0x48,drive=pcf"
     run sensor.img 1 empty.log &
     run sensor.img 1 bmp280.log $bmp280 &
-    run two-sensors.img 2 two.log $bmp280 $pcf8591 &
-    run two-sensors.img 2 two-adc-missing.log $bmp280 &
+    run two-sensors.img 1 two.log $bmp280 $pcf8591 &
+    run two-sensors.img 1 two-adc-missing.log $bmp280 &
     wait
-    run qemu-only/two-sensors.img 2 two-byte-time.log $bmp280 $pcf8591 &
+    run qemu-only/two-sensors.img 1 two-byte-time.log $bmp280 $pcf8591 &
     run qemu-only/flood.img 2 flood.log $bmp280 &
     wait
 '
@@ -111,71 +111,72 @@ check() { # log pattern what
     fi
 }
 status=0
-# A slot over the 25 frames of a report: fresh in each, or missing.
-fresh='F\{25\} age'
-missing='-\{25\} age'
-codes='.* raw 0\.\.0 64\.\.64 128\.\.128 255\.\.255'
-# The early counts must be 0, as every run so far has shown. A tolerance would
-# be no use: an early signal can only be early by the small error left in the
-# timer's measured rate, so by the time the domain asks again the deadline has
-# mostly passed, the timer answers so, and the wait polls (polled) or the
-# sleep spins (spun), which the checks below refuse anyway.
-check empty.log 'SENSOR_RESULT: samples=0 nak=0 timeout=5 other=0 of 5' \
-    'empty bus: every transfer ends in the timer domain'"'"'s timeout'
-check empty.log 'I2C_WAITS: transfers=5 irq=0 expired=5 ' \
+# A slot over the 25 frames of a report: fresh in each, or missing. A sample
+# starts 60 ms before its frame, so it is 40 to 60 ms old.
+fresh='F\{25\} age [45]....\.\.[45].... us'
+missing='-\{25\} age none us'
+# What the host tests compute from the same registers and codes.
+air='100526390\.\.100526390 e-3 Pa, 3106\.\.3106 e-2 C'
+volts='0\.\.0 e-3 V, 825\.\.825 e-3 V, 1650\.\.1650 e-3 V, 3287\.\.3287 e-3 V'
+
+state() { # pattern
+    case $1 in
+    "$missing") echo 'missing in 25 frames in a row' ;;
+    *) echo 'fresh in 25 frames in a row, with the right values' ;;
+    esac
+}
+frames() { # log what bmp280-pattern pcf8591-pattern [what the BMP280 is]
+    check "$1" "FRAMES_SLOT bmp280: $3" "$2: the BMP280 ${5:-$(state "$3")}"
+    check "$1" "FRAMES_SLOT pcf8591: $4" "$2: the PCF8591 $(state "$4")"
+    check "$1" "FRAMES_SLOT tmu: $missing" "$2: a driver that is not there $(state "$missing")"
+    check "$1" 'FRAMES_RESULT: frames=25 gaps=0 malformed=0' "$2: no frame left out"
+}
+# A sleep ended early is one that the timer's measured rate got wrong, and one
+# that spun found the timer no help. Neither has been seen in any run.
+sleeps() { # log what driver number
+    check "$1" "$3: after 25 samples: refused=0 sleeps: timer=$4 early=0 spun=0" \
+        "$2: every sleep of the $3 driver ended by the timer, and no push refused"
+}
+
+frames empty.log 'empty bus' "$missing" "$missing"
+sleeps empty.log 'empty bus' bmp280 25
+check empty.log 'bmp280: no sample: Bus(Timeout)' \
+    'empty bus: every transfer ends in a timeout'
+check empty.log 'I2C_WAITS: transfers=25 irq=0 expired=25 early=0 polled=0 ' \
     'empty bus: the timer, not the controller, ended every wait, at its deadline'
-check empty.log 'I2C_WAITS: .* early=0 polled=0' \
-    'empty bus: no early signal, and no wait fell back to polling'
-check bmp280.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
-    'BMP280 registers on the bus: 5 samples'
-check bmp280.log 'pressure 100526390e-3 Pa temperature 3106e-2 C' \
-    'the values the host tests compute from the same registers'
-check bmp280.log 'I2C_WAITS: transfers=20 irq=0 expired=0 early=0 polled=0' \
-    'BMP280 registers on the bus: no byte was waited for'
-check bmp280.log 'BMP280_SLEEPS: timer=6 ' \
-    'BMP280 registers on the bus: the start-up and 5 conversions each slept until the timer'"'"'s signal'
-check bmp280.log 'BMP280_SLEEPS: .* early=0 spun=0' \
-    'BMP280 registers on the bus: no early signal, and no sleep spun'
-check empty.log 'BMP280_SLEEPS: timer=0 early=0 spun=0' \
-    'empty bus: no sleep, since the chip never answers'
-check two.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
-    'both sensors: 5 samples of the BMP280'
-check two.log 'pressure 100526390e-3 Pa temperature 3106e-2 C' \
-    'both sensors: the BMP280'"'"'s values are its own'
-check two.log "FRAMES_SLOT pcf8591: $fresh $codes" \
-    'both sensors: 25 frames in a row with a fresh sample of the PCF8591, its values right'
-check two.log 'FRAMES_RESULT: frames=25 gaps=0 malformed=0' \
-    'both sensors: no frame left out, and none malformed'
-check two.log "FRAMES_SLOT bmp280: $missing" \
-    'both sensors: the slot of the BMP280, whose driver does not push yet, is missing'
-check two.log "FRAMES_SLOT tmu: $missing" \
-    'both sensors: so is the slot of a driver that is not there'
-check two.log 'pcf8591: after 25 samples: refused=0 sleeps: timer=25 early=0 spun=0' \
-    'both sensors: no push refused, and every sleep ended by the timer'
-check two-adc-missing.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
-    'PCF8591 missing: still 5 samples of the BMP280, though every read of the PCF8591 hangs'
+
+# 5 transfers to start the BMP280 and 3 for each sample, a sleep for its
+# start-up, and one for each sample's time and one for its conversion.
+frames bmp280.log 'BMP280 alone' "$fresh, $air" "$missing"
+sleeps bmp280.log 'BMP280 alone' bmp280 51
+check bmp280.log 'I2C_WAITS: transfers=80 irq=0 expired=0 early=0 polled=0 ' \
+    'BMP280 alone: no byte was waited for'
+
+frames two.log 'both sensors' "$fresh, $air" "$fresh, $volts"
+sleeps two.log 'both sensors' bmp280 51
+sleeps two.log 'both sensors' pcf8591 25
+check two.log 'I2C_WAITS: transfers=180 irq=0 expired=0 early=0 polled=0 ' \
+    'both sensors: 80 and 100 transfers ran'
+
+frames two-adc-missing.log 'PCF8591 missing' "$fresh, $air" "$missing"
+sleeps two-adc-missing.log 'PCF8591 missing' bmp280 51
 check two-adc-missing.log 'pcf8591: no sample: Bus(Timeout)' \
-    'PCF8591 missing: its reads end in timeouts'
-check two-adc-missing.log "FRAMES_SLOT pcf8591: $missing" \
-    'PCF8591 missing: its slot is missing in 25 frames in a row'
-check two-adc-missing.log 'FRAMES_RESULT: frames=25 gaps=0 malformed=0' \
-    'PCF8591 missing: no frame left out'
-check two-adc-missing.log 'I2C_WAITS: .* answered=[1-9]' \
-    'PCF8591 missing: calls were answered while its transfers hung'
-check two-byte-time.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
-    'both sensors, bytes that take 90 us: 5 samples of the BMP280'
-check two-byte-time.log "FRAMES_SLOT pcf8591: $fresh $codes" \
-    'both sensors, bytes that take 90 us: 25 frames with a fresh sample of the PCF8591'
-# 41 bytes to start the BMP280, 16 for each of its samples, 20 for each of the
-# PCF8591's, which has taken 6 when these are printed.
-check two-byte-time.log 'I2C_WAITS: transfers=44 irq=241 expired=0 ' \
-    'both sensors, bytes that take 90 us: the controller'"'"'s interrupt ended the wait for every byte'
-check two-byte-time.log 'pcf8591: after 25 samples: refused=0 sleeps: timer=25 early=0 spun=0' \
-    'both sensors, bytes that take 90 us: every sleep ended by the timer, none early'
-check flood.log 'SENSOR_RESULT: samples=5 nak=0 timeout=0 other=0 of 5' \
-    'the other client flooding: still 5 samples of the BMP280'
-check flood.log 'request 4: seq 4 pressure 100526390e-3 Pa temperature 3106e-2 C' \
-    'the other client flooding: its writes to the BMP280 did not reach it'
+    'PCF8591 missing: its transfers end in timeouts'
+check two-adc-missing.log 'I2C_WAITS: transfers=105 irq=0 expired=25 early=0 polled=0 answered=[1-9]' \
+    'PCF8591 missing: 80 transfers of the BMP280 ran, and calls were answered while the others hung'
+
+# 41 bytes to start the BMP280, 16 for each of its samples and 20 for each of
+# the PCF8591's.
+frames two-byte-time.log 'bytes that take 90 us' "$fresh, $air" "$fresh, $volts"
+sleeps two-byte-time.log 'bytes that take 90 us' bmp280 51
+sleeps two-byte-time.log 'bytes that take 90 us' pcf8591 25
+check two-byte-time.log 'I2C_WAITS: transfers=180 irq=941 expired=0 early=0 polled=0 answered=[1-9]' \
+    'bytes that take 90 us: the interrupt ended the wait for each, and calls were answered meanwhile'
+
+# The BMP280 driver's transfers each wait for one that hangs, so its first
+# sample, which has the start-up before it, misses its frame.
+frames flood.log 'PCF8591 driver flooding' "-F\{24\} age [2-5]....\.\.[2-5].... us, $air" "$missing" \
+    'missing in the first frame, then fresh in 24, with the right values'
 check flood.log 'FLOOD_RESULT: calls=[1-9][0-9]\{3,\} transfers=[1-9][0-9]\+ wrong=0 ' \
-    'the other client flooding: over 1000 calls, each answered as promised'
+    'PCF8591 driver flooding: over 1000 calls, each answered as promised'
 exit $status

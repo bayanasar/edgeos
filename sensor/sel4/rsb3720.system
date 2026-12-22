@@ -4,31 +4,34 @@
   A BMP280 on the RSB-3720's I2C4, which the board routes to the UIO2
   header (pin 16 SDA, pin 18 SCL). Only i2c_imx maps the controller's
   registers and takes its interrupt (SPI 38); only timer maps GPT1 and takes
-  its interrupt (SPI 55). bmp280 maps no device and reaches the bus through
-  i2c_imx; consumer sees only samples. Every call goes to a strictly higher
-  priority. The boot loader leaves the controller clocked; its pads must be
-  muxed to I2C, and GPT1 clocked, before the image starts.
+  its interrupt (SPI 55). bmp280 maps no device: it reaches the bus through
+  i2c_imx and pushes its samples to matrix, which makes a frame of them every
+  100 ms. consumer sees only frames. The boot loader leaves the controller
+  clocked; its pads must be muxed to I2C, and GPT1 clocked, before the image
+  starts.
 
-  timer and i2c_imx answer every call without waiting, so each can serve
-  several clients. timer keeps a deadline for each, i2c_imx's on a compare of
-  GPT1 that it shares with no one. i2c_imx gives each a slot in its queue. A
-  channel in the system file is not enough for a new client: it needs a place
-  in the server's CLIENTS table, and common its channel constants. Without
-  them the server refuses its calls. For i2c_imx that is an I/O error on every
-  transfer. A TimerClient takes the refusal for a timer that does not count,
-  so the client would spin or poll with nothing logged.
+  timer, i2c_imx and matrix answer every call without waiting, so each can
+  serve several clients, and every call goes to a strictly higher priority.
+  bmp280 and consumer serve no one. They block on their own signals where a
+  call would find no one to answer it, so no channel may have a pp="true" end
+  that calls them.
 
-  Only timer and i2c_imx signal, each its clients. Every other end has
-  notify="false", because a signal from it would serve nothing and could do
-  harm: the consumer, which expects none, would stop at one.
+  A channel in the system file is not enough for a new client: it needs a
+  place in the server's table (CLIENTS in timer and i2c_imx, DRIVERS in
+  matrix), and common its channel constants. Without them the server refuses
+  its calls. For i2c_imx that is an I/O error on every transfer. A TimerClient
+  takes the refusal for a timer that does not count, so the client would spin
+  or poll with nothing logged.
 
-  bmp280 serves exactly one client: one channel only may have its pp="true"
-  end calling it. It blocks inside the call it is serving, so a second domain
-  calling it would be left inactive, with no fault and nothing logged.
+  Only the servers signal, each its clients. Every other end has
+  notify="false", because a signal from it would serve nothing, and in a
+  server's loop it would be taken for the timer's. matrix has nothing to
+  signal to a driver, so its end there has notify="false" too.
 
-  bmp280 has a budget, at most 100 us in any 1000. A driver that never blocks
-  would otherwise keep every domain below it from running, and take the
-  servers' time as well, which is not charged to the domain that calls.
+  bmp280 and consumer each have a budget, at most 100 us in any 1000. One that
+  never blocks would otherwise keep every domain below it from running, and
+  take the servers' time as well, which is not charged to the domain that
+  calls.
 -->
 <system>
     <memory_region name="i2c4_regs" size="0x1000" phys_addr="0x30a50000" />
@@ -46,11 +49,15 @@
         <irq irq="70" id="1" />
     </protection_domain>
 
+    <protection_domain name="matrix" priority="252">
+        <program_image path="matrix.elf" />
+    </protection_domain>
+
     <protection_domain name="bmp280" priority="200" budget="100" period="1000">
         <program_image path="bmp280.elf" />
     </protection_domain>
 
-    <protection_domain name="consumer" priority="100">
+    <protection_domain name="consumer" priority="100" budget="100" period="1000">
         <program_image path="consumer.elf" />
     </protection_domain>
 
@@ -60,8 +67,8 @@
     </channel>
 
     <channel>
-        <end pd="bmp280" id="2" pp="true" notify="false" />
-        <end pd="timer" id="2" />
+        <end pd="matrix" id="3" pp="true" notify="false" />
+        <end pd="timer" id="4" />
     </channel>
 
     <channel>
@@ -70,7 +77,27 @@
     </channel>
 
     <channel>
+        <end pd="bmp280" id="1" pp="true" notify="false" />
+        <end pd="matrix" id="0" notify="false" />
+    </channel>
+
+    <channel>
+        <end pd="bmp280" id="2" pp="true" notify="false" />
+        <end pd="timer" id="2" />
+    </channel>
+
+    <channel>
         <end pd="consumer" id="0" pp="true" notify="false" />
-        <end pd="bmp280" id="1" notify="false" />
+        <end pd="matrix" id="4" />
+    </channel>
+
+    <channel>
+        <end pd="consumer" id="1" pp="true" notify="false" />
+        <end pd="timer" id="6" />
+    </channel>
+
+    <channel>
+        <end pd="consumer" id="2" pp="true" notify="false" />
+        <end pd="i2c_imx" id="4" notify="false" />
     </channel>
 </system>

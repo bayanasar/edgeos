@@ -1,10 +1,11 @@
 # sensor/sel4
 
-The sensor stack on seL4: a timer, an I2C controller driver, one or two
-sensor drivers and a consumer, each in a Microkit protection domain of its
-own, for the Advantech RSB-3720 (NXP i.MX 8M Plus).
+The sensor stack on seL4: a timer, an I2C controller driver, one or two sensor
+drivers, a domain that makes time-aligned frames of their samples and a
+consumer of the frames, each in a Microkit protection domain of its own, for
+the Advantech RSB-3720 (NXP i.MX 8M Plus).
 
-Status: interrupt-driven, with a timer domain for deadlines and for the BMP280's conversions; passes in QEMU's imx8mp-evk (`qemu.sh`). It sampled a BMP280 on the board before `i2c_imx` took transfers by submit, signal and collect; since then it has run in QEMU only, with one client and with two · Updated: 2026-12-22
+Status: a frame every 100 ms from one or two sensors; passes in QEMU's imx8mp-evk (`qemu.sh`). On the board a BMP280 was sampled before `i2c_imx` took transfers by submit, signal and collect, and before there were frames; since then the images have run in QEMU only · Updated: 2026-12-22
 
 There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
 `sensor.img`. `two-sensors.system` adds a PCF8591 on the same bus and makes
@@ -16,11 +17,14 @@ There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
 |---|---|---|---|
 | `timer` | 254 | GPT1's register page at `0x302d0000`, uncached, and its interrupt (SPI 55) | nothing |
 | `i2c_imx` | 253 | I2C4's register page at `0x30a50000`, uncached, and its interrupt (SPI 38) | `timer`, to set and cancel a deadline |
-| `matrix`, in `two-sensors.system` | 252 | no device | `timer`, to set the time of the next frame |
-| `bmp280` | 200 | no device | `i2c_imx`, twice per transfer, and once for its counts; `timer`, to set the end of each sleep |
-| `pcf8591`, in `two-sensors.system` | 200 | no device | `i2c_imx`, twice per transfer; `timer`, to set the end of each sleep; `matrix`, once per sample |
-| `consumer` | 100 | nothing | `bmp280`, once per sample, and once for the counts of `bmp280` and `i2c_imx` |
-| `frames`, in `two-sensors.system` | 100 | nothing | `matrix`, once per frame; `timer`, to notice that frames have stopped |
+| `matrix` | 252 | no device | `timer`, to set the time of the next frame |
+| `bmp280` | 200 | no device | `i2c_imx`, twice per transfer; `timer`, to set the end of each sleep; `matrix`, once per sample |
+| `pcf8591`, in `two-sensors.system` | 200 | no device | as `bmp280` |
+| `consumer` | 100 | no device | `matrix`, once per frame; `timer`, to notice that frames have stopped; `i2c_imx`, for its counts |
+
+The first three are servers: each answers a call at once from its own state and
+never waits inside one. The others are clients only and serve no one, so they
+may block for as long as their sensor or the next frame takes.
 
 - `timer` runs `sensor-imx-gpt`. A client asks for a signal at a deadline on
   the shared counter clock. `i2c_imx` has the first of GPT1's three compares
@@ -69,69 +73,60 @@ There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
   counts the calls it answered during such waits (`answered`). A byte
   already complete when the driver first looks is not waited for and not
   counted, so `irq` above 0 is what shows the interrupt path was taken.
-- `i2c_imx` and `bmp280` now depend on `timer` to end every wait and every
-  sleep: if GPT1 stopped counting after its rate was measured, or its
-  interrupt were lost, a wait or a sleep would never end, with no fault and
-  nothing logged, and the domains below would stay blocked in their calls.
-  The polled version always ended in a timeout.
+- Every domain but `timer` depends on it to end a wait: if GPT1 stopped
+  counting after its rate was measured, or its interrupt were lost, a transfer
+  that hangs, a driver's sleep and the wait for the next frame would never
+  end. `consumer` would print nothing more either, because the signal that
+  tells it so comes from `timer` too.
 - `i2c_imx` runs an event loop of its own instead of Microkit's, which sends
   an answer only together with its next receive and so could not answer a
   submit and then start the transfer. The loop uses `sel4-microkit`'s `ipc`
   module, which is public but not documented: check it when moving to
   another revision of rust-sel4.
-- `bmp280` does its work inside the call it is serving. There it cannot
-  return to Microkit's event loop, so it blocks with `seL4_Wait` on its own
-  endpoint (`wait_input` in `common`), which keeps the reply owed to the
-  caller and still receives the domain's notifications. That is sound only
-  with one client, blocked in the call being served: a second client
-  calling in would find no reply object.
-- `bmp280` runs `sensor-bmp280` unchanged, over an `I2c` that submits to
-  `i2c_imx` and collects. The bytes are copied both ways in message registers
-  (`sensor-wire`): at most 16 written and 32 read per transfer. Its
-  sleeps, 2 ms after a reset, 5.5 ms for each conversion and 1 ms between
-  status polls, block: each asks `timer` for a signal at its end and waits
-  for it, so lower priorities run in the meantime. It counts how they end:
-  woken by the timer's signal at the end (`timer`), signals the counter
-  clock overrules (`early`, after which it asks again), and sleeps spun to
-  the end because the timer could not help (`spun`).
-- `pcf8591` runs `sensor-pcf8591` unchanged over the same `I2c`. It serves
-  no one: 60 ms before each frame it wakes on the timer, takes a sample and
-  pushes it to `matrix` (`driver::run` in `common`), so it may block on its
-  signals without owing anyone an answer. After 25 samples it prints once how
-  its sleeps ended.
+- `bmp280` and `pcf8591` run `sensor-bmp280` and `sensor-pcf8591` unchanged,
+  over an `I2c` that submits to `i2c_imx` and collects. The bytes are copied
+  both ways in message registers (`sensor-wire`): at most 16 written and 32
+  read per transfer. 60 ms before each frame a driver wakes on the timer,
+  takes a sample and pushes it to `matrix` (`driver::run` in `common`). If the
+  sample fails it says so once, pushes nothing and tries again for the next
+  frame. The sleeps inside a driver, for the BMP280 2 ms after a reset, 5.5 ms
+  for each conversion and 1 ms between status polls, block as well: each asks
+  `timer` for a signal at its end and waits for it, so lower priorities run in
+  the meantime. Each driver counts how its sleeps end and prints the counts
+  once, after 25 samples: woken by the timer's signal at the end (`timer`),
+  signals the counter clock overrules (`early`, after which it asks again),
+  and sleeps spun to the end because the timer could not help (`spun`).
+- These two and `consumer` wait with `seL4_Wait` on their own endpoint
+  (`wait_input` in `common`), because they have no Microkit event loop to
+  return to. That is sound because no channel lets another domain call them.
 - `matrix` runs `sensor-matrix`. Each driver has a slot, found by the channel
   its push arrived on, and every field of the sample is checked. Every 100 ms
   the domain closes a frame from the newest sample in each slot, signals
-  `frames` and hands the frame out when asked. It calls no driver and never
+  `consumer` and hands the frame out when asked. It calls no driver and never
   waits inside a call, so a driver that stops makes its own slot stale, then
-  missing, and changes nothing else. `bmp280` does not push yet, and nothing
-  fills the third slot, so both are missing in every frame.
-- `frames` fetches each frame when it is signalled. After every 25 it prints a
-  line for each slot, with one letter a frame (`F` fresh, `S` stale, `-`
+  missing, and changes nothing else. A slot whose driver is not in the system
+  file is always missing: there are three, and nothing fills the third yet.
+- `consumer` fetches each frame when it is signalled. After every 25 it prints
+  a line for each slot, with one letter a frame (`F` fresh, `S` stale, `-`
   missing, `R` refused), the lowest and highest age of the samples and the
-  lowest and highest raw value of each channel, and then
-  `FRAMES_RESULT: frames=... gaps=... malformed=...`. If no frame comes for
-  5 periods it says so.
-- Each driver may run for at most 100 us in any 1000 us (`budget` and
-  `period` in the system files). A driver that never blocks would otherwise
-  keep every domain below it from running. The servers' time on a driver's
-  calls is their own and is not charged to it, so a flood of calls takes more
-  than the driver's budget; how much more is not measured yet.
-- `consumer` asks for 5 samples, 100 ms apart, and prints each with how
-  long it took. It spins between them: at the lowest priority it keeps no
-  one else waiting. Then it asks `bmp280` for the counts. `bmp280` prints its
-  own as `BMP280_SLEEPS: timer=... early=... spun=...`, fetches those of
-  `i2c_imx` and prints them as
-  `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`.
-  `consumer` then prints a summary:
-  `SENSOR_RESULT: samples=... nak=... timeout=... other=... of 5`.
-  The counts wait until the end because a line at 115200 baud takes
-  milliseconds to print, which would swamp the timing of a transfer. For the
-  same reason `i2c_imx` hands its counts out and never prints in a call: every
-  client would wait for the line.
+  lowest and highest value of each channel. Then it prints the counts of
+  `i2c_imx` as
+  `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`
+  and a summary: `FRAMES_RESULT: frames=... gaps=... malformed=...`. A gap is a
+  frame that was not closed or not fetched. If no frame comes for 5 periods it
+  prints what it has and says so. A line at 115200 baud takes milliseconds to
+  print, more under a budget, so frames that close meanwhile are not counted
+  as gaps. For the same reason `i2c_imx` hands its counts out and never prints
+  in a call: every client would wait for the line.
+- Each driver and `consumer` may run for at most 100 us in any 1000 us
+  (`budget` and `period` in the system files). One that never blocks would
+  otherwise keep every domain below it from running. The servers' time on
+  their calls is the servers' own and is not charged to them, so a flood of
+  calls takes more than the budget; how much more is not measured yet.
 
-A sample is 128 bytes, 16 message words, and is copied, not lent: for
-buffers this small a copy costs less than granting and revoking a frame.
+A sample is 128 bytes, 16 message words, and a frame of three slots 53 words.
+Both are copied, not lent: for buffers this small a copy costs less than
+granting and revoking a page.
 
 ## Build
 
@@ -168,15 +163,14 @@ bash qemu.sh /tmp/sensor-work          # after build.sh image
 
 Runs both images on QEMU's `imx8mp-evk`: `sensor.img` with I2C4 empty and
 with a BMP280's registers on it, `two-sensors.img` with both sensors and
-with the PCF8591 missing. It checks the summaries and values the domains
-print, what 25 frames in a row held, and the counts of the controller
-domain's waits and the drivers' sleeps. `qemu.sh` says where QEMU's machine differs from the board: it needs
+with the PCF8591 missing. It checks what 25 frames in a row held, slot by slot,
+and the counts of the controller domain's waits and the drivers' sleeps. `qemu.sh` says where QEMU's machine differs from the board: it needs
 a stub in place of the secure firmware's interrupt setup, its I2C controller
 completes bytes at once and does not flag a refused address, and its timer
 runs at a different rate. So QEMU checks the domains, the calls between
-them, the copy of every byte, two clients sharing the bus, calls answered
-while a transfer waits, the timer domain's timeouts and the drivers' sleeps
-on the timer.
+them, the copy of every byte, the frames, two clients sharing the bus, calls
+answered while a transfer waits, the timer domain's timeouts and the drivers'
+sleeps on the timer.
 
 For what needs a transfer to last, `build.sh image` also makes images for QEMU
 alone, in `out/qemu-only`. Their `i2c_imx` has the feature `byte-time`: it
@@ -216,7 +210,37 @@ u-boot=> mw.l 0x3038b580 0x10000000; mw.l 0x30384100 3
 I2C4 reaches header UIO2: pin 16 SDA, 18 SCL, 19 3.3 V, 20 GND (RSB-3720
 user manual, ed. 1, section 2.4.2.20).
 
-## Result on the board, rate measured over 16 ms (2026-11-20)
+## Result in QEMU with frames (2026-12-22)
+
+`qemu.sh` passes. In each run below no frame is left out of the 25, and the
+slots of drivers that are not there are missing in all of them. Each run ends
+with every sleep of the drivers ended by the timer, none early.
+
+| Run | BMP280's slot | Age of its samples | PCF8591's slot | Age of its samples |
+|---|---|---|---|---|
+| nothing on the bus | missing in all | | not in this image | |
+| BMP280 alone | fresh in all | 52 to 54 ms | not in this image | |
+| both sensors | fresh in all | 52 to 54 ms | fresh in all | 60 ms |
+| PCF8591 missing | fresh in all | 42 to 44 ms | missing in all | |
+| both, bytes that take 90 us | fresh in all | 44 to 52 ms | fresh in all | 57 ms |
+| `flood` in place of the PCF8591 driver | missing in the first, then fresh in 24 | 28 to 48 ms | missing in all | |
+
+Every sample in them has the values that the host tests compute from the same
+registers. A sample starts 60 ms before its frame, so the age says how long it
+took to get to the reading: beside the missing PCF8591 the BMP280 waits 10 ms
+for a transfer that hangs. Beside `flood` each of its transfers does, and its
+first sample, which has the sensor's start-up before it, misses its frame.
+With bytes that take 90 us, `transfers=180 irq=941 expired=0`: 941 is the
+number of bytes on the bus, so the controller's interrupt ended the wait for
+each.
+
+## Results on the board and in QEMU before there were frames
+
+In the results from here on, `bmp280` answered requests from the `consumer` of
+that time inside the call, 5 of them 100 ms apart, and printed
+`BMP280_SLEEPS`; `SENSOR_RESULT` was the consumer's summary.
+
+### On the board, rate measured over 16 ms (2026-11-20)
 
 This change's image (SHA-256 `7103c2bb...`) ran twice with the BMP280 on
 the bus. The timer domain measures GPT1 at 3000000 Hz in both, and each
@@ -242,7 +266,7 @@ tick (62.5 Hz over 16 ms), and each time the sleep was signalled 8.0 to
 9.5 us after its end, never early. On the rate measured over 1 ms before
 this change, the same sleep was signalled 23 to 38.5 us early.
 
-## Result on the board with a BMP280 (2026-11-08)
+### On the board with a BMP280 (2026-11-08)
 
 A BMP280 module on UIO2: VCC to pin 19, GND to pin 20, SDI to pin 16 (SDA),
 SCK to pin 18 (SCL), CS to 3.3 V, which selects I2C, and SDO to ground,
@@ -267,38 +291,7 @@ signal on its second compare, with no early signal and no sleep spun. The
 requests take as long as before; what changes is that the processor is
 free while the BMP280 domain waits.
 
-## Result in QEMU with frames (2026-12-22)
-
-With both sensors on the bus, each of 25 frames in a row holds a fresh sample
-of the PCF8591, 60 ms old, with the codes the model holds, and no frame is
-left out. With bytes that take 90 us the samples are 57.5 ms old. With the
-PCF8591 missing its slot is missing in each of the 25 frames, and the BMP280's
-5 samples still arrive.
-
-## Result in QEMU with two clients of the bus, before `matrix` (2026-12-22)
-
-With both sensors on the bus, the BMP280's 5 samples and the PCF8591's 30
-all arrive, with the values each model holds: `transfers=140`, 20 of the
-BMP280 and 4 for each sample of the PCF8591. QEMU completes each byte at
-once, so none of these transfers waits.
-
-With the PCF8591 missing, its first transfer of each sample hangs until the
-domain ends it after 10 ms, 30 times, and the BMP280's 5 samples still
-arrive: `transfers=50 irq=0 expired=30 early=0 polled=0 answered=7`. The 7
-calls came while a transfer of the other client was waiting.
-
-With bytes that take 90 us, both sensors again give all their samples:
-`transfers=140 irq=721 expired=0`. 721 is the number of bytes on the bus,
-so the controller's interrupt ended the wait for each. 16 calls came during a
-transfer of the other client and were answered then.
-
-With `flood` in place of the PCF8591 driver, the BMP280's 5 samples still
-arrive, with the right values. After the first, each takes about 13 ms, where
-it takes at most 8 ms beside the PCF8591 driver, because its transfers wait
-for ones that hang for 10 ms. In its first 250 ms `flood` makes 5208 calls and
-submits 24 such transfers, and every call gets the answer it should.
-
-## Result in QEMU, with the BMP280 domain's sleeps on the timer (2026-11-08)
+### In QEMU, with the BMP280 domain's sleeps on the timer (2026-11-08)
 
 Three runs of the same image. The timer domain measures GPT1 at 15953611
 to 15975230 Hz; before each counter read was timed from both sides it read
@@ -318,7 +311,7 @@ others after 6.7 to 7.0 ms), and each run ends with
 start-up and the 5 conversions of 5.5 ms each slept until the timer's
 signal on its second compare.
 
-## Result in QEMU (2026-10-22)
+### In QEMU (2026-10-22)
 
 With I2C4 empty, each of the 5 requests ends in a timeout (`0x101`) after
 50 to 51 ms, the BMP280 driver's deadline, signalled by the timer domain.
@@ -326,7 +319,7 @@ With a BMP280's registers on the bus, all 5 samples arrive with the values
 the host tests compute from the same registers: 100526.390 Pa and
 31.06 C.
 
-## Result on the board with no sensor connected (2026-10-22)
+### On the board with no sensor connected (2026-10-22)
 
 Three runs of the same image. In each, the timer domain measures GPT1 at
 2993877 to 2994876 Hz, the 24 MHz oscillator divided by 8, and each of the
@@ -338,7 +331,7 @@ chip raises for a refused address. No wait was ended by the timer or fell
 back to polling. So on the board the controller domain blocks on its own
 interrupt, which QEMU never makes it do.
 
-## Result on the board with no sensor connected (polled version, 2026-10-21)
+### On the board with no sensor connected (polled version, 2026-10-21)
 
 The loader, the kernel and all three domains start. Each of the 5 requests
 fails with a NAK (`0x102`, a bus error) after 171 to 184 us: about one
@@ -349,13 +342,10 @@ not they are muxed. A sensor on the bus will.
 
 ## Not yet covered
 
-- `i2c_imx` with submit, signal and collect on the board, and with it two
-  clients of the controller and all three of the timer's. The results on the
-  board above are from before that change.
+- Anything on the board since `i2c_imx` took transfers by submit, signal and
+  collect: two clients of the controller, `matrix`, the frames, and a
+  PCF8591.
 - A transfer ended by the timer's deadline on the board; QEMU covers it.
 - Pins and clocks set by a component of the system rather than the boot
   loader.
-- Both of the timer's clients waiting at once on the board: the BMP280
-  domain sleeps only between transfers, so here they never overlap. The
-  timer driver's host tests cover two compares armed together.
 - A release build of the kernel and domains.

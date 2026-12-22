@@ -13,7 +13,7 @@
 
 use pd_common::{
     BMP280_ID, CounterClock, MATRIX_FROM_BMP280, MATRIX_FROM_PCF8591, MATRIX_FROM_TMU,
-    MATRIX_TO_FRAMES, MATRIX_TO_TIMER, PCF8591_ID, SLOTS, TMU_ID, Timeout, TimerClient,
+    MATRIX_TO_CONSUMER, MATRIX_TO_TIMER, PCF8591_ID, SLOTS, TMU_ID, Timeout, TimerClient,
 };
 use sel4_microkit::{
     Channel, ChannelSet, Handler, Infallible, MessageInfo, debug_println, protection_domain,
@@ -91,7 +91,7 @@ impl HandlerImpl {
             // One signal is enough for a frame that closed meanwhile: only the
             // newest is there to fetch.
             self.matrix.take_closed();
-            MATRIX_TO_FRAMES.notify();
+            MATRIX_TO_CONSUMER.notify();
         }
     }
 }

@@ -1,7 +1,7 @@
 [package]
 name = "pd-consumer"
 version = "0.1.0"
-description = "Reads samples from the BMP280 domain and reports them"
+description = "Fetches the matrix's frames and reports what was in them"
 edition.workspace = true
 license.workspace = true
 
@@ -15,4 +15,4 @@ bench = false
 pd-common.workspace = true
 sel4-microkit.workspace = true
 sensor-core.workspace = true
-sensor-wire.workspace = true
+sensor-matrix.workspace = true

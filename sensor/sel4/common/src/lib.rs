@@ -14,27 +14,12 @@ use core::cell::Cell;
 use core::fmt;
 
 use sel4_microkit::{Channel, MessageInfo, with_msg_regs, with_msg_regs_mut};
-use sensor_bmp280::Error;
 use sensor_core::bus::{BusError, Clock, I2c, Instant};
 use sensor_wire::{
     I2C_COLLECT, I2C_PENDING, I2C_SUBMIT, REQUEST_WORDS, request_to_words, status_from_label,
     unpack, words_for,
 };
 
-/// In the BMP280 domain: its channel to the I2C controller's domain.
-pub const BMP280_TO_I2C: Channel = Channel::new(0);
-/// In the I2C controller's domain: the BMP280 domain's channel.
-pub const I2C_FROM_BMP280: Channel = Channel::new(0);
-/// In the consumer: its channel to the BMP280 domain.
-pub const CONSUMER_TO_BMP280: Channel = Channel::new(0);
-/// In the BMP280 domain: the consumer's channel.
-pub const BMP280_FROM_CONSUMER: Channel = Channel::new(1);
-/// In the I2C controller's domain: the controller's interrupt.
-pub const I2C_IRQ: Channel = Channel::new(1);
-/// In the I2C controller's domain: its channel to the timer's domain.
-pub const I2C_TO_TIMER: Channel = Channel::new(2);
-/// In the I2C controller's domain: the PCF8591 domain's channel.
-pub const I2C_FROM_PCF8591: Channel = Channel::new(3);
 /// In the timer's domain: the timer's interrupt.
 pub const TIMER_IRQ: Channel = Channel::new(0);
 /// In the timer's domain: the I2C controller's domain, which has the timer's
@@ -44,19 +29,23 @@ pub const TIMER_FROM_I2C: Channel = Channel::new(1);
 pub const TIMER_FROM_BMP280: Channel = Channel::new(2);
 /// In the timer's domain: the PCF8591 domain.
 pub const TIMER_FROM_PCF8591: Channel = Channel::new(3);
-/// In the BMP280 domain: its channel to the timer's domain.
-pub const BMP280_TO_TIMER: Channel = Channel::new(2);
-/// In a sensor driver's domain, the same in each: its channel to the I2C
-/// controller's domain, if its sensor is on the bus.
-pub const DRIVER_TO_I2C: Channel = Channel::new(0);
-/// In a sensor driver's domain: its channel to the matrix's domain.
-pub const DRIVER_TO_MATRIX: Channel = Channel::new(1);
-/// In a sensor driver's domain: its channel to the timer's domain.
-pub const DRIVER_TO_TIMER: Channel = Channel::new(2);
 /// In the timer's domain: the matrix's domain.
 pub const TIMER_FROM_MATRIX: Channel = Channel::new(4);
-/// In the timer's domain: the domain that fetches the frames.
-pub const TIMER_FROM_FRAMES: Channel = Channel::new(6);
+/// In the timer's domain: the consumer.
+pub const TIMER_FROM_CONSUMER: Channel = Channel::new(6);
+
+/// In the I2C controller's domain: the BMP280 domain.
+pub const I2C_FROM_BMP280: Channel = Channel::new(0);
+/// In the I2C controller's domain: the controller's interrupt.
+pub const I2C_IRQ: Channel = Channel::new(1);
+/// In the I2C controller's domain: its channel to the timer's domain.
+pub const I2C_TO_TIMER: Channel = Channel::new(2);
+/// In the I2C controller's domain: the PCF8591 domain.
+pub const I2C_FROM_PCF8591: Channel = Channel::new(3);
+/// In the I2C controller's domain: the consumer, which may ask for the counts
+/// and nothing else.
+pub const I2C_FROM_CONSUMER: Channel = Channel::new(4);
+
 /// In the matrix's domain: the BMP280 domain, whose samples fill slot 0.
 pub const MATRIX_FROM_BMP280: Channel = Channel::new(0);
 /// In the matrix's domain: the PCF8591 domain, slot 1.
@@ -65,12 +54,23 @@ pub const MATRIX_FROM_PCF8591: Channel = Channel::new(1);
 pub const MATRIX_FROM_TMU: Channel = Channel::new(2);
 /// In the matrix's domain: its channel to the timer's domain.
 pub const MATRIX_TO_TIMER: Channel = Channel::new(3);
-/// In the matrix's domain: the domain that fetches the frames.
-pub const MATRIX_TO_FRAMES: Channel = Channel::new(4);
-/// In the domain that fetches the frames: its channel to the matrix's domain.
-pub const FRAMES_TO_MATRIX: Channel = Channel::new(0);
-/// In the domain that fetches the frames: its channel to the timer's domain.
-pub const FRAMES_TO_TIMER: Channel = Channel::new(1);
+/// In the matrix's domain: the consumer.
+pub const MATRIX_TO_CONSUMER: Channel = Channel::new(4);
+
+/// In a sensor driver's domain, the same in each: its channel to the I2C
+/// controller's domain, if its sensor is on the bus.
+pub const DRIVER_TO_I2C: Channel = Channel::new(0);
+/// In a sensor driver's domain: its channel to the matrix's domain.
+pub const DRIVER_TO_MATRIX: Channel = Channel::new(1);
+/// In a sensor driver's domain: its channel to the timer's domain.
+pub const DRIVER_TO_TIMER: Channel = Channel::new(2);
+
+/// In the consumer: its channel to the matrix's domain.
+pub const CONSUMER_TO_MATRIX: Channel = Channel::new(0);
+/// In the consumer: its channel to the timer's domain.
+pub const CONSUMER_TO_TIMER: Channel = Channel::new(1);
+/// In the consumer: its channel to the I2C controller's domain.
+pub const CONSUMER_TO_I2C: Channel = Channel::new(2);
 
 /// The slots of a frame.
 pub const SLOTS: usize = 3;
@@ -86,17 +86,12 @@ pub const BMP280_ADDR: u8 = 0x76;
 /// The PCF8591's, with its pins A0 to A2 low.
 pub const PCF8591_ADDR: u8 = 0x48;
 
-/// Label of a request for one sample; the reply's label is
-/// [`sample_status`].
-pub const OP_READ_SAMPLE: u64 = 1;
-/// Label of an empty request for the [`I2cCounts`] of the controller's domain,
-/// beside `sensor-wire`'s [`I2C_SUBMIT`] and [`I2C_COLLECT`]. The domain does
-/// not print them itself: at 115200 baud a character takes about 87 us, so
-/// each line would keep every client and the bus waiting for milliseconds.
+/// Label of the consumer's empty request for the [`I2cCounts`] of the
+/// controller's domain, beside `sensor-wire`'s [`I2C_SUBMIT`] and
+/// [`I2C_COLLECT`]. The domain does not print them itself: at 115200 baud a
+/// character takes about 87 us, so each line would keep every client and the
+/// bus waiting for milliseconds.
 pub const OP_I2C_COUNTS: u64 = 3;
-/// Label of a request that the BMP280 domain print how its sleeps ended and
-/// the counts of the controller's domain; the reply is empty.
-pub const OP_REPORT: u64 = 2;
 /// Label of a request for a signal at a deadline, in nanoseconds of
 /// [`CounterClock`] in the first word. It replaces any earlier deadline.
 pub const OP_TIMEOUT_SET: u64 = 2;
@@ -108,21 +103,6 @@ pub const TIMEOUT_PASSED: u64 = 1;
 pub const TIMER_STOPPED: u64 = 2;
 /// Reply label: the request was not understood.
 pub const ERR_REQUEST: u64 = 0xffff;
-
-/// A BMP280 outcome as a reply label: 0 for a sample, otherwise
-/// 0x100 + bus error code, 0x200 | chip ID, or 0x300 and up.
-pub fn sample_status(e: Option<Error>) -> u64 {
-    match e {
-        None => 0,
-        Some(Error::Bus(b)) => 0x100 + b as u64,
-        Some(Error::WrongChip(id)) => 0x200 | u64::from(id),
-        Some(Error::BadCalibration) => 0x300,
-        Some(Error::NotInitialized) => 0x301,
-        Some(Error::NotReady) => 0x302,
-        Some(Error::NoData) => 0x303,
-        Some(Error::Clock) => 0x304,
-    }
-}
 
 /// The generic timer's virtual counter, readable at EL0 because the kernel
 /// is built with `KernelArmExportVCNTUser`. Every domain reading it shares
@@ -171,9 +151,8 @@ impl Clock for CounterClock {
     }
 
     /// Spins. i2c_imx sleeps on it only for the controller's 50 us settling
-    /// time; bmp280 only for what is left of a sleep the timer cannot signal
-    /// (its end already passed, or the timer not counting); the consumer at
-    /// the lowest priority, between requests, keeps no one else waiting.
+    /// time, and the drivers only for what is left of a sleep the timer cannot
+    /// signal (its end already passed, or the timer not counting).
     fn sleep_until(&self, t: Instant) {
         while self.now() < t {
             core::hint::spin_loop();
@@ -229,16 +208,14 @@ impl I2c for I2cClient {
     }
 }
 
-impl I2cClient {
-    /// How the transfers of all clients so far have gone. `None` if the domain
-    /// does not say.
-    pub fn counts(&self) -> Option<I2cCounts> {
-        let reply = self.channel.pp_call(MessageInfo::new(OP_I2C_COUNTS, 0));
-        if reply.label() != 0 || reply.count() != I2cCounts::WORDS {
-            return None;
-        }
-        with_msg_regs(|mrs| I2cCounts::from_words(&mrs[..I2cCounts::WORDS]))
+/// How the transfers of all clients so far have gone, asked on the consumer's
+/// `channel` to the controller's domain. `None` if the domain does not say.
+pub fn i2c_counts(channel: Channel) -> Option<I2cCounts> {
+    let reply = channel.pp_call(MessageInfo::new(OP_I2C_COUNTS, 0));
+    if reply.label() != 0 || reply.count() != I2cCounts::WORDS {
+        return None;
     }
+    with_msg_regs(|mrs| I2cCounts::from_words(&mrs[..I2cCounts::WORDS]))
 }
 
 /// How many transfers the controller's domain ran, how each wait for a byte
@@ -428,12 +405,9 @@ pub const INPUT: sel4::cap::Endpoint = sel4::Cap::from_bits(1);
 /// takes an endpoint as well (`handleRecv` without a reply object), which is
 /// what is wanted here.
 ///
-/// For a domain that no other calls, it is how the domain waits. A domain
-/// with exactly one client, blocked in the call being served, can also wait
-/// with it inside that call: with no reply object the reply it owes is kept.
-/// It must not be used while any other call can arrive: that call would find
-/// no reply object, and its caller would be left inactive (seL4's `sendIPC`),
-/// with no fault and nothing logged.
+/// It is how a domain that no other calls waits. It must not be used where a
+/// call can arrive: the call would find no reply object, and its caller would
+/// be left inactive (seL4's `sendIPC`), with no fault and nothing logged.
 pub fn wait_input() -> sel4::Badge {
     INPUT.cast::<sel4::cap_type::Notification>().wait().1
 }
