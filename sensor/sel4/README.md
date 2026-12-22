@@ -456,6 +456,7 @@ not they are muxed. A sensor on the bus will.
   collect: two clients of the controller, `matrix`, the frames, a PCF8591 and
   the thermal unit.
 - A transfer ended by the timer's deadline on the board; QEMU covers it.
+- What a call costs on the board, and so whether the budgets are right.
 - Pins and clocks set by a component of the system rather than the boot
   loader.
 - A release build of the kernel and domains.

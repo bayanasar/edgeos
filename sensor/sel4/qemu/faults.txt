@@ -2,8 +2,9 @@
 # or several, with three words for each.
 # The fault is one of common/src/fault.rs, and begins at the event given: a
 # driver's sample, a transfer that a driver submits (leave), a wait for a byte
-# on the bus or a time the driver clears its flag (i2c_imx), a frame closed (matrix) or fetched (consumer), a call
-# (timer). The liar is a program of its own in the driver's place.
+# on the bus or a time the driver clears its flag (i2c_imx), a frame closed
+# (matrix) or fetched (consumer), a call (timer). The liar is a program of its
+# own in the driver's place.
 #
 # image            domain   fault  event
 bmp280-stops       bmp280   stop   10
