@@ -5,6 +5,9 @@
 #
 #   qemu.sh WORK
 #
+# Environment: DOCKER_WORKSPACE as for build.sh, and QEMU_JOBS, how many
+# machines run at once.
+#
 # Where QEMU's imx8mp-evk differs from the RSB-3720 in ways that matter:
 # - Its GIC has no security extensions and nothing plays the secure
 #   firmware, so every interrupt resets to group 0, which seL4 leaves alone
@@ -27,7 +30,8 @@
 #   some microseconds early, and the timer domain sets it again.
 # - Its time is counted in instructions, 2 ns each (-icount), so a busy host
 #   cannot make a transfer miss its deadline and two runs of one image print
-#   the same. It says nothing about how fast the board is.
+#   the same. It says nothing about how fast the board is. Each run lasts 4 s
+#   of that time, until a watchdog resets the machine.
 # The sensors are QEMU's at24c EEPROM. As the BMP280 it holds a module's
 # registers, the same as in sensor-imx-i2c's tests: it answers the driver's
 # register reads and ignores conversions. As the PCF8591 it holds the codes of
@@ -49,62 +53,21 @@ for image_file in {sensor,two-sensors,matrix}.img qemu-only/{matrix,flood}.img; 
     }
 done
 mkdir -p -- "$work/out/qemu"
-cp -- "$script_dir/qemu/gic-shim.S" "$script_dir/qemu/memory.dts" "$work/out/qemu/"
+cp -- "$script_dir"/qemu/* "$work/out/qemu/"
 
-docker run --rm --user "$(id -u):$(id -g)" --mount "type=bind,src=$docker_work,dst=/work" \
-    -w /work/out/qemu "$image" sh -ec '
-    aarch64-linux-gnu-as -o gic-shim.o gic-shim.S
-    aarch64-linux-gnu-ld -Ttext=0x40800000 -o gic-shim.elf gic-shim.o
-    aarch64-linux-gnu-objcopy -O binary gic-shim.elf gic-shim.bin
-    mkimage -q -A arm64 -O linux -T kernel -C none -a 0x40800000 -e 0x40800000 \
-        -n gic-shim -d gic-shim.bin gic-shim.uimg >/dev/null
-    dtc -q -I dts -O dtb -o memory.dtb memory.dts
-    python3 - <<PY
-# A model holds one 512-byte sector and takes one address byte. It shifts its
-# last position up by 8 bits to make room for that byte (at24c_eeprom_send),
-# so either half may answer: both hold the same 256 bytes.
-regs = bytearray(256)
-regs[0xD0] = 0x58      # chip ID
-regs[0x88:0xA0] = bytes.fromhex("906d6e6332004d90c0d5d00b311bc8fff9ff8c3cf8c67017")
-regs[0xF7:0xFD] = bytes.fromhex("551600868c00")
-open("bmp280-regs.bin", "wb").write(regs * 2)
-codes = bytearray(256)
-codes[1:5] = bytes([0, 64, 128, 255])  # AIN0 to AIN3
-open("pcf8591-codes.bin", "wb").write(codes * 2)
-PY
-    # Each run ends when every summary it prints is there to its last figure.
-    # The limit is for one that never prints them. It is long because a run is
-    # some 10^8 emulated instructions, whatever else the host is doing.
-    run() { # image summaries log qemu-option...
-        img=$1 summaries=$2 log=$3; shift 3
-        : > "$log"
-        timeout 300 qemu-system-aarch64 -M imx8mp-evk -m 6G -display none -monitor none \
-            -icount shift=1,sleep=off -serial null -serial null -serial stdio \
-            -kernel gic-shim.uimg -dtb memory.dtb \
-            -device loader,file=/work/out/$img,addr=0x41000000,force-raw=on "$@" \
-            >> "$log" 2>&1 &
-        qemu=$!
-        while kill -0 $qemu 2>/dev/null && [ $summaries -gt \
-            "$(grep -acE "FLOOD_RESULT: .* in 250 ms|FRAMES_RESULT: .* malformed=" "$log")" ]; do
-            sleep 0.2
-        done
-        { kill $qemu && wait $qemu; } 2>/dev/null || true
-    }
-    eeprom="at24c-eeprom,bus=i2c-bus.3,rom-size=512,address-size=1"
-    bmp280="-drive if=none,id=bmp,file=bmp280-regs.bin,format=raw,snapshot=on
-        -device $eeprom,address=0x76,drive=bmp"
-    pcf8591="-drive if=none,id=pcf,file=pcf8591-codes.bin,format=raw,snapshot=on
-        -device $eeprom,address=0x48,drive=pcf"
-    run sensor.img 1 empty.log &
-    run sensor.img 1 bmp280.log $bmp280 &
-    run two-sensors.img 1 two.log $bmp280 $pcf8591 &
-    run two-sensors.img 1 two-adc-missing.log $bmp280 &
-    wait
-    run matrix.img 1 three-no-unit.log $bmp280 $pcf8591 &
-    run qemu-only/matrix.img 1 three.log $bmp280 $pcf8591 &
-    run qemu-only/flood.img 2 flood.log $bmp280 &
-    wait
+# image log sensor...
+runs='
+sensor.img empty.log
+sensor.img bmp280.log bmp280
+two-sensors.img two.log bmp280 pcf8591
+two-sensors.img two-adc-missing.log bmp280
+matrix.img three-no-unit.log bmp280 pcf8591
+qemu-only/matrix.img three.log bmp280 pcf8591
+qemu-only/flood.img flood.log bmp280
 '
+docker run --rm -i --user "$(id -u):$(id -g)" --mount "type=bind,src=$docker_work,dst=/work" \
+    -w /work/out/qemu "$image" \
+    sh -ec "sh prepare.sh; grep . | xargs -P ${QEMU_JOBS:-4} -L 1 sh run.sh" <<<"$runs"
 
 check() { # log pattern what
     if grep -aq -- "$2" "$work/out/qemu/$1"; then
