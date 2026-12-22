@@ -13,49 +13,119 @@
 //! not fit the period. A server that runs out pauses for up to the rest of the
 //! period, and every caller with it.
 //!
-//! **The costs are first values, not measured on the chip,** and so are the
-//! budgets that follow from them. Those of a call come from instruction counts
-//! in QEMU, for want of better: the client's least, rounded down, and the
-//! server's most, rounded up.
+//! **The costs are measured on the board,** with the processor at 1.2 GHz, by
+//! `../../meter`: of what a call costs the client the least, rounded down, of
+//! what one costs the server the most, rounded up. The time is the kernel's: a
+//! system call's entry ends what is charged to the domain that makes it.
+//!
+//! A server that finds nothing of its own in the caches takes about 20 us for a
+//! call instead of 2. The call after it is as fast as any, so that is counted
+//! once in a period and not for each call. What empties the caches is another
+//! domain at work, and the domains here are small.
 
-/// Every domain's period, in microseconds, as is all time here.
+/// Every domain's period, in microseconds, as the budgets are. The costs below
+/// are in nanoseconds.
 const PERIOD: u32 = 1000;
-
-/// The least that a call costs the client that makes it.
-const CLIENT_CALL: u32 = 4;
-/// The most that a call or an interrupt costs the server that takes it.
-const SERVER_CALL: u32 = 7;
-/// What `i2c_imx` spins for in each transfer: the controller settles for 50 us,
-/// and the bus takes about a bit's time to turn busy and idle again.
-const TRANSFER_SPIN: u32 = 60;
 /// What the kernel wants to see left of a budget before it carries out a system
 /// call: twice its own longest time, which it takes to be 10 us. What is less
-/// is added to the next refill.
+/// is added to the next refill. So a client can call for this much less than
+/// its budget.
 const KERNEL_RESERVE: u32 = 20;
 
-/// The shortest transfer of the drivers here is 3 bytes, of 90 us at 100 kHz.
-const TRANSFER_BYTES: u32 = 3;
-const TRANSFER_TIME: u32 = TRANSFER_SPIN + TRANSFER_BYTES * 90;
+struct Costs {
+    /// The least that a call to this server costs the client that makes it.
+    client_call: u32,
+    /// The most that a call costs the server, on average over a flood of them.
+    call: u32,
+    /// The most that empty caches add, once: the first call and, where there is
+    /// one, the first interrupt.
+    cold: u32,
+}
+
+const TIMER: Costs = Costs {
+    client_call: 1_500,
+    call: 2_500,
+    cold: 29_000,
+};
+const I2C: Costs = Costs {
+    client_call: 1_000,
+    call: 4_000,
+    cold: 41_000,
+};
+const MATRIX: Costs = Costs {
+    client_call: 1_600,
+    call: 2_500,
+    cold: 31_000,
+};
+
+/// A deadline that comes, up to the signal to its client.
+const DEADLINE: u32 = 5_500;
+/// The worst that one call can cost `timer`: it sets a deadline about 3 us
+/// ahead, which comes before the client runs again.
+const CLOSE_DEADLINE: u32 = 12_000;
+/// `matrix` closes a frame.
+const FRAME: u32 = 13_000;
+
+/// A transfer: what it costs `i2c_imx` from the submit to the collect, of which
+/// the controller settles for 50 us, and how long it holds the bus at least.
+struct Transfer {
+    cost: u32,
+    time: u32,
+}
+/// The shortest that a client can submit: 2 bytes with the address.
+const SHORTEST: Transfer = Transfer {
+    cost: 98_000,
+    time: 271_000,
+};
+/// The shortest of the drivers here: 3 bytes.
+const SHORTEST_USED: Transfer = Transfer {
+    cost: 100_000,
+    time: 367_000,
+};
+
 /// The drivers and the consumer.
 const DRIVERS: u32 = 3;
 const CLIENTS: u32 = DRIVERS + 1;
 
-/// What one client that only calls can cost a server in a period.
-const fn flood(client: u32) -> u32 {
-    client.div_ceil(CLIENT_CALL) * SERVER_CALL
+/// In microseconds, rounded up.
+const fn us(ns: u32) -> u32 {
+    ns.div_ceil(1000)
 }
 
-/// One short transfer after the other: for each the spinning, an interrupt a
-/// byte, the client's submit and collect, and two calls to `timer`.
-const I2C_WORK: u32 = (PERIOD
-    * (TRANSFER_SPIN + (TRANSFER_BYTES + 2) * SERVER_CALL + 2 * CLIENT_CALL))
-    .div_ceil(TRANSFER_TIME);
-/// `i2c_imx`'s two calls for each of those transfers, and for `matrix` and each
-/// client one deadline set and one that comes.
-const TIMER_WORK: u32 = ((2 * PERIOD).div_ceil(TRANSFER_TIME) + 2 * (CLIENTS + 1)) * SERVER_CALL;
-/// A push from each driver, the timer's signal, the deadline for the next frame
-/// and the consumer's fetch.
-const MATRIX_WORK: u32 = (DRIVERS + 3) * SERVER_CALL;
+/// What one client that only calls can cost a server in a period.
+const fn flood(client: u32, server: &Costs, call: u32) -> u32 {
+    ((client - KERNEL_RESERVE) * 1000).div_ceil(server.client_call) * call
+}
+
+/// One such transfer after the other for a period.
+const fn transfers(t: &Transfer) -> u32 {
+    (PERIOD * t.cost).div_ceil(t.time) * 1000
+}
+
+/// `i2c_imx`'s two calls for each transfer, for `matrix` and each client one
+/// deadline set and one that comes, and a client that sets close ones.
+const fn timer_needs(client: u32) -> u32 {
+    let of_transfers = (2 * PERIOD * 1000).div_ceil(SHORTEST.time) * TIMER.call;
+    let of_others = (CLIENTS + 1) * (TIMER.call + DEADLINE);
+    us(TIMER.cold + of_transfers + of_others + flood(client, &TIMER, CLOSE_DEADLINE))
+        + KERNEL_RESERVE
+}
+
+/// The bus is never idle. A client spends its budget either on the shortest
+/// transfers or on calls while the others' transfers run, whichever is worse.
+const fn i2c_needs(client: u32) -> u32 {
+    let shortest = transfers(&SHORTEST);
+    let calls = transfers(&SHORTEST_USED) + flood(client, &I2C, I2C.call);
+    let work = if shortest > calls { shortest } else { calls };
+    us(I2C.cold + work) + KERNEL_RESERVE
+}
+
+/// A frame, a push from each driver, the consumer's fetch, and a client that
+/// only calls.
+const fn matrix_needs(client: u32) -> u32 {
+    let calls = (DRIVERS + 1) * MATRIX.call;
+    us(MATRIX.cold + FRAME + calls + flood(client, &MATRIX, MATRIX.call)) + KERNEL_RESERVE
+}
 
 const fn starts_with(text: &[u8], at: usize, what: &[u8]) -> bool {
     let mut i = 0;
@@ -108,10 +178,13 @@ const fn check(file: &str) {
         at += 1;
     }
     assert!(total <= PERIOD, "the budgets do not fit the period");
-    let one = flood(client) + KERNEL_RESERVE;
-    assert!(timer >= TIMER_WORK + one, "timer's budget is too small");
-    assert!(i2c >= I2C_WORK + one, "i2c_imx's budget is too small");
-    assert!(matrix >= MATRIX_WORK + one, "matrix's budget is too small");
+    assert!(client > KERNEL_RESERVE, "clients cannot call at all");
+    assert!(timer >= timer_needs(client), "timer's budget is too small");
+    assert!(i2c >= i2c_needs(client), "i2c_imx's budget is too small");
+    assert!(
+        matrix >= matrix_needs(client),
+        "matrix's budget is too small"
+    );
 }
 
 const _: () = {

@@ -153,25 +153,40 @@ fails if a system file breaks it:
   the others do;
 - each server's budget covers its own work at the busiest, one client that
   does nothing but call it, and the 20 us that the kernel wants to see left of
-  a budget before it carries out a system call.
+  a budget before it carries out a system call. For the same reason a client
+  with 40 us can call for 20 of them.
 
-| Domain | Own work | One client's flood | Reserve | Sum | Budget |
-|---|---|---|---|---|---|
-| `timer` | 17 calls and interrupts: 119 | 10 calls: 70 | 20 | 209 | 210 |
-| `i2c_imx` | 3 transfers of 3 bytes, one after the other: 313 | 70 | 20 | 403 | 410 |
-| `matrix` | 6 calls and signals: 42 | 70 | 20 | 132 | 140 |
-| the three drivers and `consumer` | | | | | 40 each |
-| together | | | | | 920 of 1000 |
+| Domain | Own work | Empty caches | One client's flood | Reserve | Sum | Budget |
+|---|---|---|---|---|---|---|
+| `timer` | 8 calls for transfers, 5 deadlines set and come: 60 | 29 | 14 deadlines close ahead: 168 | 20 | 277 | 280 |
+| `i2c_imx` | the shortest transfers, one after the other: 362 | 41 | in the 362 | 20 | 423 | 430 |
+| `matrix` | a frame, 3 pushes and a fetch: 23 | 31 | 13 calls: 32.5 | 20 | 107 | 110 |
+| the three drivers and `consumer` | | | | | | 40 each |
+| together | | | | | | 980 of 1000 |
 
-**These are first values.** They follow from what a call costs, taken as at
-least 4 us for the client and at most 7 us for the server. Those two figures
-are instruction counts in QEMU, 4.1 rounded down and 6.4 rounded up, and say
-nothing certain about the chip. They are constants in `budget.rs`, to be replaced by measurement.
+The costs were measured on the board at 1.2 GHz (see "What calls cost")
+and are constants in `budget.rs`: of what a call costs a client the least,
+rounded down, of what it costs a server the most, rounded up. Three things in
+the table are not plain sums of calls:
+
+- A call to a server that finds its code and data in no cache takes about 20 us
+  instead of 2, and the next is fast again. That is counted once a period, not
+  for each call: the domains here are small and do not empty the caches.
+- The worst a client can do to `timer` is to set a deadline about 3 us ahead. It
+  comes before the client runs again, so each call costs the server an
+  interrupt and a signal as well, 12 us, and the client no more than any other.
+- A client of `i2c_imx` spends its budget either on transfers or on calls. The
+  shortest transfer, 2 bytes, holds the bus for 271 us and costs the server 98,
+  50 of them while the controller settles. Without a pause that is more than
+  the drivers' own transfers and a flood of calls together, 353 us. It is
+  reckoned with a sensor that answers: one that is missing ends a transfer after
+  the first byte, and a client that did nothing but try could then make the
+  server run out and pause once in a while.
 
 A budget that runs out has a price. Microkit 2.3.0 asks the kernel for no more
 than the two refills every budget has, so a domain that blocks often gets most
 of its budget back at once, a period after it began to use it, and pauses until
-then: a server for up to 860 us, a client for up to 960 us. A sample takes up
+then: a server for up to 890 us, a client for up to 960 us. A sample takes up
 to 5 ms longer for it in QEMU.
 
 ### What calls cost
