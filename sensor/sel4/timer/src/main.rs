@@ -24,6 +24,7 @@ use core::ptr::NonNull;
 use core::time::Duration;
 
 use pd_common::fault::{self, Fault};
+use pd_common::meter::{self, Server};
 use pd_common::{
     CounterClock, ERR_REQUEST, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, TIMEOUT_PASSED,
     TIMER_FROM_BMP280, TIMER_FROM_CONSUMER, TIMER_FROM_I2C, TIMER_FROM_MATRIX, TIMER_FROM_PCF8591,
@@ -220,6 +221,7 @@ impl Handler for HandlerImpl {
             (OP_TIMEOUT_CANCEL, 0) => self.serve(channel, None),
             _ => ERR_REQUEST,
         };
+        meter::done(Server::Timer);
         Ok(MessageInfo::new(label, 0))
     }
 
@@ -231,6 +233,7 @@ impl Handler for HandlerImpl {
             self.look(true);
             TIMER_IRQ.irq_ack().unwrap();
         }
+        meter::done(Server::Timer);
         Ok(())
     }
 }

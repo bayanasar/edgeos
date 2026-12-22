@@ -266,6 +266,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pd-meter"
+version = "0.1.0"
+dependencies = [
+ "pd-common",
+ "sel4-microkit",
+ "sensor-core",
+ "sensor-matrix",
+ "sensor-wire",
+]
+
+[[package]]
 name = "pd-pcf8591"
 version = "0.1.0"
 dependencies = [

@@ -10,6 +10,7 @@
 mod budget;
 pub mod driver;
 pub mod fault;
+pub mod meter;
 
 use core::arch::asm;
 use core::cell::Cell;

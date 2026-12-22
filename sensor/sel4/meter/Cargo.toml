@@ -1,0 +1,37 @@
+[package]
+name = "pd-meter"
+version = "0.1.0"
+description = "For measuring on the board: what a call and an interrupt cost, and how late frames arrive"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "costs"
+path = "src/costs.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "lateness"
+path = "src/lateness.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "hammer"
+path = "src/hammer.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "observer"
+path = "src/observer.rs"
+test = false
+bench = false
+
+[dependencies]
+pd-common = { workspace = true, features = ["meter"] }
+sel4-microkit.workspace = true
+sensor-core.workspace = true
+sensor-matrix.workspace = true
+sensor-wire.workspace = true

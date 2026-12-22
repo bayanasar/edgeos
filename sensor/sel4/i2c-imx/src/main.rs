@@ -29,6 +29,7 @@ use core::ptr::NonNull;
 use core::time::Duration;
 
 use pd_common::fault::{self, Fault};
+use pd_common::meter::{self, Server};
 use pd_common::{
     BMP280_ADDR, CounterClock, I2C_FROM_BMP280, I2C_FROM_PCF8591, I2C_IRQ, I2C_TO_TIMER, I2cCounts,
     OP_I2C_COUNTS, PCF8591_ADDR, Timeout, TimerClient,
@@ -182,6 +183,7 @@ impl Wait for IrqWait<'_> {
                     }
                 },
             }
+            meter::done(Server::I2c);
             match ipc::recv() {
                 Event::Protected(channel, message) => self.answer(channel, message),
                 Event::Notified(channels) => {
@@ -262,6 +264,7 @@ fn init() -> Never {
 fn serve(desk: &Desk, mut i2c: impl I2c, clock: CounterClock) -> ! {
     loop {
         run_transfers(desk, &mut i2c, &clock);
+        meter::done(Server::I2c);
         match ipc::recv() {
             Event::Protected(channel, message) => ipc::reply(desk.answer(channel, message)),
             // Between transfers: the interrupt of a byte that completed before

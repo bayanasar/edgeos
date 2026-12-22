@@ -13,6 +13,8 @@ doctest = false
 [features]
 # For QEMU only, never for the board: see src/fault.rs.
 fault = []
+# For measuring only: see src/meter.rs.
+meter = []
 
 [dependencies]
 sel4.workspace = true

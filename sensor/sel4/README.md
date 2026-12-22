@@ -174,6 +174,71 @@ of its budget back at once, a period after it began to use it, and pauses until
 then: a server for up to 860 us, a client for up to 960 us. A sample takes up
 to 5 ms longer for it in QEMU.
 
+### What calls cost
+
+```sh
+bash build.sh meter /tmp/sensor-work   # after build.sh image
+```
+
+builds images that measure on the board, in `/tmp/sensor-work/out/meter`. They
+run as the others do, end with a line `..._RESULT: done`, and none is for
+anything else:
+
+- `costs.img` (`meter.system`, `meter/src/costs.rs`): one domain calls the three
+  servers in every way and times each call, warm and after 2 MiB of other memory
+  and 64 KiB of other code have gone through the caches. Built with the feature
+  `meter`, a server writes the time into a shared page when it is done, just
+  before it waits again. That parts the server's time from the client's as the
+  kernel does, which charges the time up to a system call's entry to the domain
+  that makes it and the rest to the next. An interrupt is seen as a gap in the
+  domain's readings of the clock.
+- `load.img` (`load.system`, `meter/src/hammer.rs`, `meter/src/observer.rs`):
+  the servers as they ship, but with budgets that never run out, a client with a
+  client's budget that costs them as much as it can in one way after the other,
+  and below them a domain that adds up how much of each 1000 us the others ran.
+- `lateness.img` and `lateness-two.img`: `matrix.system` and `two-sensors.system`
+  with a `consumer` that measures how late each of 1000 frames gets to it.
+
+On the board on 2026-12-22, with the processor at 1200 MHz, in microseconds. The
+clock is the generic counter at 8 MHz, so a reading is off by up to 0.125.
+
+| | samples | least | median | 99 % | most |
+|---|---|---|---|---|---|
+| a deadline set, `timer` | 4000 | 2.1 | 2.3 | 4.5 | 5.1 |
+| its client | 4000 | 1.6 | 1.8 | 1.9 | 2.0 |
+| a call of 120 words refused, `timer` | 4000 | 2.1 | 2.3 | 4.6 | 5.0 |
+| its client | 4000 | 1.5 | 1.6 | 1.8 | 2.1 |
+| a push, `matrix` | 4000 | 2.1 | 2.3 | 2.3 | 8.4 |
+| its client | 4000 | 1.6 | 1.8 | 1.9 | 4.0 |
+| a call of 120 words refused, `i2c_imx` | 4000 | 3.3 | 3.5 | 5.8 | 6.1 |
+| its client | 4000 | 1.0 | 1.1 | 1.3 | 3.1 |
+| the first call after a cold cache, `timer` | 300 | 15.5 | 19.1 | 21.3 | 23.5 |
+| the second | 300 | 2.3 | 2.6 | 4.8 | 5.3 |
+| an interrupt of `timer`, up to the signal | 2000 | 5.0 | 5.1 | 5.3 | 13.8 |
+| the same after a cold cache | 300 | 8.3 | 9.3 | 11.6 | 12.3 |
+| a frame closes, `timer` and `matrix` | 60 | 12.4 | 12.6 | 19.6 | 29.3 |
+| the same after a cold cache | 60 | 37.0 | 39.9 | 43.0 | 43.4 |
+| a transfer of 2 bytes, `i2c_imx` and `timer` | 300 | 92.1 | 92.6 | 97.4 | 106.3 |
+| the bus held by it | 300 | 271.8 | 272.1 | 274.8 | 279.0 |
+| a transfer of 3 bytes, `i2c_imx` and `timer` | 300 | 96.6 | 97.0 | 99.0 | 99.6 |
+| the bus held by it | 300 | 367.1 | 367.4 | 369.4 | 370.1 |
+
+And what a client with 40 us in 1000 costs in a period, its own part included,
+over 700 periods of each kind, with the caches left alone and then with 2 MiB of
+other memory read all the time:
+
+| | median | 99 % | most | with other memory: most |
+|---|---|---|---|---|
+| deadlines of `timer` 1 s ahead | 45.8 | 48.0 | 65.3 | 80.8 |
+| 2.75 to 3.25 us ahead | 144.9 | 157.8 | 170.8 | 177.2 |
+| 6 us ahead | 115.3 | 116.3 | 130.3 | 155.1 |
+| pushes to `matrix` | 49.0 | 49.6 | 64.2 | 79.1 |
+| refused calls to `i2c_imx` | 65.2 | 65.8 | 80.8 | 95.8 |
+| transfers of 2 bytes | 224.5 | 406.8 | 408.5 | 430.7 |
+
+Every period in which a frame closes has 12 to 43 us of that in it as well. The
+client makes 9 to 13 calls in a period and starts 2 transfers.
+
 ## Build
 
 ```sh

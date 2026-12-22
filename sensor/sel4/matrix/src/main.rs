@@ -12,6 +12,7 @@
 #![no_main]
 
 use pd_common::fault::{self, Fault};
+use pd_common::meter::{self, Server};
 use pd_common::{
     BMP280_ID, CounterClock, MATRIX_FROM_BMP280, MATRIX_FROM_PCF8591, MATRIX_FROM_TMU,
     MATRIX_TO_CONSUMER, MATRIX_TO_TIMER, PCF8591_ID, SLOTS, TMU_ID, Timeout, TimerClient,
@@ -120,6 +121,7 @@ impl Handler for HandlerImpl {
         // Last: the call to the timer's domain uses the same registers.
         let k = reply.words;
         with_msg_regs_mut(|mrs| mrs[..k].copy_from_slice(&words[..k]));
+        meter::done(Server::Matrix);
         Ok(MessageInfo::new(reply.label, k))
     }
 
@@ -128,6 +130,7 @@ impl Handler for HandlerImpl {
     fn notified(&mut self, _channels: ChannelSet) -> Result<(), Self::Error> {
         self.matrix.tick(self.clock.now());
         self.after_event();
+        meter::done(Server::Matrix);
         Ok(())
     }
 }

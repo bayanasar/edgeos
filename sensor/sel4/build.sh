@@ -9,6 +9,10 @@
 #                         images for qemu.sh alone
 #   build.sh faults WORK  after image, in WORK/out/faults, the images that
 #                         qemu/faults.txt lists, for qemu.sh WORK faults
+#   build.sh meter WORK   after image, in WORK/out/meter, images that measure on
+#                         the board: costs.img from meter.system, load.img from
+#                         load.system, and lateness.img and lateness-two.img,
+#                         with a consumer that measures
 #
 # All steps run in the pinned seL4 build image. WORK holds the sources,
 # a Rust toolchain of its own and the outputs; nothing is installed on the
@@ -29,7 +33,7 @@ config=debug
 rust_sel4_rev=$(sed -n 's/^sel4 = .*rev = "\([0-9a-f]*\)".*/\1/p' "$script_dir/Cargo.toml")
 
 usage() {
-    echo "usage: $0 sdk|image|faults WORK" >&2
+    echo "usage: $0 sdk|image|faults|meter WORK" >&2
     exit 2
 }
 [[ $# -eq 2 ]] || usage
@@ -107,7 +111,7 @@ sdk)
 image)
     stage
     "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers"'
-        domains /work/out --workspace --exclude pd-flood --exclude pd-liar
+        domains /work/out --workspace --exclude pd-flood --exclude pd-liar --exclude pd-meter
         domains /work/out/qemu-only -p pd-i2c-imx --features byte-time
         domains /work/out/qemu-only -p pd-tmu --features stand-in
         # In place of the PCF8591 driver, in a system file that ships.
@@ -150,7 +154,7 @@ faults)
     "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers"'
         out=/work/out/faults
         rm -rf $out
-        domains $out/programs --workspace --exclude pd-flood \
+        domains $out/programs --workspace --exclude pd-flood --exclude pd-meter \
             --features pd-common/fault,pd-i2c-imx/byte-time,pd-tmu/stand-in
         # Two little-endian words, for PLAN in common/src/fault.rs.
         plan() { # fault event
@@ -179,6 +183,27 @@ sys.stdout.buffer.write(struct.pack(\"<2I\", $n, $2))"
         done
     '
     echo "Images: $work/out/faults"
+    ;;
+meter)
+    [[ -f $work/out/timer.elf ]] || {
+        echo "No $work/out/timer.elf: run '$0 image $work' first" >&2
+        exit 1
+    }
+    stage
+    # Built apart, so that the feature meter reaches no program that ships.
+    "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers"'
+        out=/work/out/meter
+        rm -rf $out
+        domains $out/programs -p pd-timer -p pd-i2c-imx -p pd-matrix -p pd-meter --features pd-common/meter
+        mkdir $out/lateness $out/programs-as-shipped
+        mv $out/programs/hammer.elf $out/programs/observer.elf $out/programs-as-shipped
+        mv $out/programs/lateness.elf $out/lateness/consumer.elf
+        pack meter.system meter/costs $out/programs
+        pack load.system meter/load $out/programs-as-shipped /work/out
+        pack matrix.system meter/lateness $out/lateness /work/out
+        pack two-sensors.system meter/lateness-two $out/lateness /work/out
+    '
+    echo "Images: $work/out/meter"
     ;;
 *) usage ;;
 esac
