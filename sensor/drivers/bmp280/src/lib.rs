@@ -36,8 +36,11 @@ const STATUS_IM_UPDATE: u8 = 1 << 0;
 const CTRL_MEAS_FORCED_X1: u8 = (0b001 << 5) | (0b001 << 2) | 0b01;
 /// Standby 0.5 ms, IIR filter off, SPI 3-wire off.
 const CONFIG: u8 = 0x00;
-/// Value the chip reports for a skipped measurement.
-const ADC_SKIPPED: i32 = 0x80000;
+/// What both readings are after a reset until the first conversion (section 4,
+/// memory map), and what one is if its measurement was skipped, which a
+/// conversion at x1 never does. It is also a value like any other: for the
+/// module in the tests, 22.92 degC.
+const ADC_NONE: i32 = 0x80000;
 
 /// Section 3.8.1: 5.5 ms typical at x1/x1.
 const MEASURE_TYPICAL: Duration = Duration::from_micros(5500);
@@ -60,7 +63,8 @@ pub enum Error {
     NotInitialized,
     /// A conversion or NVM copy did not finish in time.
     NotReady,
-    /// The chip reported a skipped measurement.
+    /// The chip has not measured since it was reset, or its readings are far
+    /// outside what a working one reports.
     NoData,
     /// The clock cannot represent the deadline.
     Clock,
@@ -242,7 +246,7 @@ impl<I: I2c> Bmp280<I> {
 
         let adc_p = (i32::from(d[0]) << 12) | (i32::from(d[1]) << 4) | (i32::from(d[2]) >> 4);
         let adc_t = (i32::from(d[3]) << 12) | (i32::from(d[4]) << 4) | (i32::from(d[5]) >> 4);
-        if adc_p == ADC_SKIPPED || adc_t == ADC_SKIPPED {
+        if adc_p == ADC_NONE && adc_t == ADC_NONE {
             return Err(Error::NoData);
         }
         let (centi_c, t_fine) = cal.temperature(adc_t).ok_or(Error::NoData)?;
@@ -670,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn a_skipped_measurement_is_not_data() {
+    fn a_chip_that_has_not_measured_since_its_reset_has_no_data() {
         let clock = FakeClock::new();
         let dev = chip().with_hook(Box::new(|reg, _, regs| {
             if reg == REG_CTRL_MEAS {
@@ -680,6 +684,23 @@ mod tests {
         let mut s = Bmp280::new(FakeI2c::with_device(dev), ADDR_SDO_LOW, 5, 1);
         s.init(&clock).unwrap();
         assert_eq!(s.read(&clock), Err(Error::NoData));
+    }
+
+    /// Bytes that the same module returned on the RSB-3720 on 2026-12-22, when
+    /// the air was that warm: in one run 42 of 175 samples or more read so.
+    #[test]
+    fn a_temperature_that_reads_as_the_reset_value_is_data() {
+        let clock = FakeClock::new();
+        let dev = chip().with_hook(Box::new(|reg, _, regs| {
+            if reg == REG_CTRL_MEAS {
+                regs[0xF7..0xFD].copy_from_slice(&[0x50, 0xBA, 0, 0x80, 0, 0]);
+            }
+        }));
+        let mut s = Bmp280::new(FakeI2c::with_device(dev), ADDR_SDO_LOW, 5, 1);
+        s.init(&clock).unwrap();
+        let sample = s.read(&clock).unwrap();
+        let ch = sample.channels().unwrap();
+        assert_eq!((ch[0].value, ch[1].value), (102217449, 2292));
     }
 
     #[test]
