@@ -19,10 +19,10 @@ There are three images. `rsb3720.system` has one sensor, the BMP280, and makes
 | `timer` | 254 | GPT1's register page at `0x302d0000`, uncached, and its interrupt (SPI 55) | nothing |
 | `i2c_imx` | 253 | I2C4's register page at `0x30a50000`, uncached, and its interrupt (SPI 38) | `timer`, to set and cancel a deadline |
 | `matrix` | 252 | no device | `timer`, to set the time of the next frame |
-| `bmp280` | 200 | no device | `i2c_imx`, twice per transfer; `timer`, to set the end of each sleep; `matrix`, once per sample |
+| `bmp280` | 200 | no device | `i2c_imx`, twice per transfer, and once for its counts; `timer`, to set the end of each sleep; `matrix`, once per sample |
 | `pcf8591`, not in `rsb3720.system` | 200 | no device | as `bmp280` |
 | `tmu`, in `matrix.system` | 200 | the thermal unit's register page at `0x30260000`, uncached | `timer`, to set the end of each sleep; `matrix`, once per sample |
-| `consumer` | 100 | no device | `matrix`, once per frame; `timer`, to notice that frames have stopped; `i2c_imx`, for its counts |
+| `consumer` | 100 | no device | `matrix`, once per frame; `timer`, to notice that frames have stopped |
 
 The first three are servers: each answers a call at once from its own state and
 never waits inside one. The others are clients only and serve no one, so they
@@ -94,10 +94,17 @@ may block for as long as their sensor or the next frame takes.
   frame. The sleeps inside a driver, for the BMP280 2 ms after a reset, 5.5 ms
   for each conversion and 1 ms between status polls, block as well: each asks
   `timer` for a signal at its end and waits for it, so lower priorities run in
-  the meantime. Each driver counts how its sleeps end and prints the counts
-  once, after 25 samples: woken by the timer's signal at the end (`timer`),
-  signals the counter clock overrules (`early`, after which it asks again),
-  and sleeps spun to the end because the timer could not help (`spun`).
+  the meantime. Each driver counts how its sleeps end: woken by the timer's
+  signal at the end (`timer`), signals the counter clock overrules (`early`,
+  after which it asks again), and sleeps spun to the end because the timer
+  could not help (`spun`). It prints them once, after 21, 22 or 23 samples, as
+  `bmp280: samples=... refused=... timer=... early=... spun=...`, and after 24
+  `bmp280` prints the counts of `i2c_imx` as
+  `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`.
+  A line at 115200 baud takes milliseconds to print, and tens of them under a
+  budget, so the lines are few, short and never two for the same frame. For the
+  same reason `i2c_imx` hands its counts out and never prints in a call: every
+  client would wait for the line.
 - `tmu` runs `sensor-imx-tmu` on the mapped page, with the same loop. It has
   no clock and no fuses, so the boot loader must leave the unit clocked and
   calibrated. It prints at start whether it is calibrated, and each sample has
@@ -117,15 +124,13 @@ may block for as long as their sensor or the next frame takes.
   a line for each slot, with one character a frame (`F` fresh, `S` stale, `-`
   missing, a digit refused, the last reason: 1 length, 2 sensor, 3 shape, 4
   time still to come, 5 order; `.` for no frame), the lowest and highest age
-  of the samples and the lowest and highest value of each channel. Then it
-  prints the counts of `i2c_imx` as
-  `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`
-  and a summary: `FRAMES_RESULT: frames=... gaps=... malformed=...`. A gap is
-  a frame that was not closed or not fetched. If no frame comes for 5 periods
-  it prints what it has and says so. A line at 115200 baud takes milliseconds
-  to print, more under a budget, so frames that close meanwhile are not
-  counted as gaps. For the same reason `i2c_imx` hands its counts out and
-  never prints in a call: every client would wait for the line.
+  of the samples and the lowest and highest value of each channel, and
+  then `FRAMES_RESULT: frames=... gaps=... malformed=...`. A gap is a
+  frame that was not closed or not fetched. If no frame comes for 5 periods it
+  prints what it has and says so. Printing takes it several periods on the
+  board, and frames that close meanwhile are not counted as gaps. It calls no
+  other domain, because a call to one that has stopped never returns: with a
+  channel to `i2c_imx` it stopped with it.
 - Each driver and `consumer` may run for at most 100 us in any 1000 us
   (`budget` and `period` in the system files). One that never blocks would
   otherwise keep every domain below it from running. The servers' time on
@@ -211,6 +216,7 @@ is what would contain it in use. 25 frames then read:
 | `pcf8591-leaves` | the driver crashes with a transfer under way | fresh | 10 fresh, 4 stale, 11 missing | fresh |
 | `tmu-stops`, `tmu-spins` | as for `bmp280` | fresh | fresh | 10 fresh, 4 stale, 11 missing |
 | `pcf8591-lies` | 9 of 10 samples are wrong in length, identity, form or time | fresh | 1 fresh, then 9 refused, each for its reason | fresh |
+| `i2c-stops` | the domain crashes with a byte on the bus | 7 fresh, 4 stale, 14 missing | the same | fresh |
 | `i2c-stuck` | the bus never turns busy again, as if a chip held it | 9 fresh, 4 stale, 12 missing | 10 fresh, 4 stale, 11 missing | fresh |
 | `matrix-stops` | the domain crashes as the 10th frame closes | 9 fresh | 9 fresh | 9 fresh |
 | `consumer-sleeps` | it fetches nothing for 1 s | fresh in all it fetched | fresh | fresh |
@@ -285,7 +291,7 @@ thermal unit's slot is fresh in all frames of the last two runs, 60 ms old,
 where stand-in registers fill it. In `matrix.img` itself, which QEMU gives no
 thermal unit, `tmu` says once `no sample: NotReady` and the other two slots
 are fresh in all. With bytes that take 90 us,
-`transfers=180 irq=941 expired=0`: 941 is the number of bytes on the bus, so
+`transfers=173 irq=905 expired=0`: 905 is the number of bytes on the bus, so
 the controller's interrupt ended the wait for each.
 
 ## Results on the board and in QEMU before there were frames

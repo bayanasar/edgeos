@@ -11,6 +11,7 @@ pcf8591-leaves     pcf8591  leave  41
 pcf8591-lies       pcf8591  liar   -
 tmu-stops          tmu      stop   10
 tmu-spins          tmu      spin   10
+i2c-stops          i2c-imx  stop   311
 i2c-stuck          i2c-imx  stuck  1000
 timer-stops        timer    stop   1000
 matrix-stops       matrix   stop   10

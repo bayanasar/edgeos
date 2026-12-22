@@ -3,10 +3,7 @@
 
 use core::time::Duration;
 
-use pd_common::{
-    CONSUMER_TO_I2C, CONSUMER_TO_MATRIX, CONSUMER_TO_TIMER, CounterClock, TimerClient, TimerClock,
-    i2c_counts,
-};
+use pd_common::{CONSUMER_TO_MATRIX, CONSUMER_TO_TIMER, CounterClock, TimerClient, TimerClock};
 use sel4_microkit::{MessageInfo, with_msg_regs};
 use sensor_core::bus::Clock;
 use sensor_matrix::MATRIX_FETCH;
@@ -27,7 +24,6 @@ pub fn flood(clock: &CounterClock, timer: &TimerClient, last: Option<u32>) {
         if let Some(t) = clock.now().checked_add(Duration::from_micros(5)) {
             timer.set(t);
         }
-        i2c_counts(CONSUMER_TO_I2C);
         let reply = CONSUMER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_FETCH, 0));
         let number = with_msg_regs(|mrs| mrs[1] as u32);
         if reply.label() == 0 && last != Some(number) {

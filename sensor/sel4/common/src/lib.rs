@@ -45,9 +45,6 @@ pub const I2C_IRQ: Channel = Channel::new(1);
 pub const I2C_TO_TIMER: Channel = Channel::new(2);
 /// In the I2C controller's domain: the PCF8591 domain.
 pub const I2C_FROM_PCF8591: Channel = Channel::new(3);
-/// In the I2C controller's domain: the consumer, which may ask for the counts
-/// and nothing else.
-pub const I2C_FROM_CONSUMER: Channel = Channel::new(4);
 
 /// In the matrix's domain: the BMP280 domain, whose samples fill slot 0.
 pub const MATRIX_FROM_BMP280: Channel = Channel::new(0);
@@ -72,8 +69,6 @@ pub const DRIVER_TO_TIMER: Channel = Channel::new(2);
 pub const CONSUMER_TO_MATRIX: Channel = Channel::new(0);
 /// In the consumer: its channel to the timer's domain.
 pub const CONSUMER_TO_TIMER: Channel = Channel::new(1);
-/// In the consumer: its channel to the I2C controller's domain.
-pub const CONSUMER_TO_I2C: Channel = Channel::new(2);
 
 /// The slots of a frame.
 pub const SLOTS: usize = 3;
@@ -89,8 +84,8 @@ pub const BMP280_ADDR: u8 = 0x76;
 /// The PCF8591's, with its pins A0 to A2 low.
 pub const PCF8591_ADDR: u8 = 0x48;
 
-/// Label of the consumer's empty request for the [`I2cCounts`] of the
-/// controller's domain, beside `sensor-wire`'s [`I2C_SUBMIT`] and
+/// Label of a client's empty request for the [`I2cCounts`] of the controller's
+/// domain, beside `sensor-wire`'s [`I2C_SUBMIT`] and
 /// [`I2C_COLLECT`]. The domain does not print them itself: at 115200 baud a
 /// character takes about 87 us, so each line would keep every client and the
 /// bus waiting for milliseconds.
@@ -212,7 +207,7 @@ impl I2c for I2cClient {
     }
 }
 
-/// How the transfers of all clients so far have gone, asked on the consumer's
+/// How the transfers of all clients so far have gone, asked on a client's
 /// `channel` to the controller's domain. `None` if the domain does not say.
 pub fn i2c_counts(channel: Channel) -> Option<I2cCounts> {
     let reply = channel.pp_call(MessageInfo::new(OP_I2C_COUNTS, 0));
@@ -354,6 +349,16 @@ pub struct Sleeps {
     /// Spun to the end, because the timer could not help: its clock had
     /// passed the end, or it does not count.
     pub spun: u32,
+}
+
+impl fmt::Display for Sleeps {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "timer={} early={} spun={}",
+            self.timer, self.early, self.spun
+        )
+    }
 }
 
 impl TimerClock {

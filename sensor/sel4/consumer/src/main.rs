@@ -2,11 +2,12 @@
 //! The consumer of the matrix's frames. It fetches each one when the matrix's
 //! domain signals that it has closed, and after every 25 prints what was in
 //! them: for each slot one letter a frame, the ages of its samples, and the
-//! lowest and highest value of each channel. Then it prints the counts that
-//! the I2C controller's domain keeps of its transfers.
+//! lowest and highest value of each channel.
 //!
 //! It asks the timer's domain to wake it if frames stay away, because the
 //! matrix's domain cannot say that it has stopped. It then prints what it has.
+//! It calls no other domain: a call to one that has stopped never returns, so
+//! each would be one more that it stops with.
 
 #![no_std]
 #![no_main]
@@ -17,8 +18,7 @@ use core::fmt;
 
 use pd_common::fault::{self, Fault};
 use pd_common::{
-    CONSUMER_TO_I2C, CONSUMER_TO_MATRIX, CONSUMER_TO_TIMER, CounterClock, SLOT_NAMES, SLOTS,
-    TimerClient, i2c_counts, wait_input,
+    CONSUMER_TO_MATRIX, CONSUMER_TO_TIMER, CounterClock, SLOT_NAMES, SLOTS, TimerClient, wait_input,
 };
 use sel4_microkit::{
     MessageInfo, Never, debug_print, debug_println, protection_domain, with_msg_regs,
@@ -181,9 +181,6 @@ fn init() -> Never {
         }
         for (name, seen) in SLOT_NAMES.iter().zip(&seen) {
             seen.print(name);
-        }
-        if let Some(counts) = i2c_counts(CONSUMER_TO_I2C) {
-            debug_println!("I2C_WAITS: {counts}");
         }
         debug_println!("FRAMES_RESULT: frames={frames} gaps={gaps} malformed={malformed}");
         if silent {

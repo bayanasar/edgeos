@@ -24,8 +24,8 @@ use core::time::Duration;
 
 use pd_common::fault::{self, Fault};
 use pd_common::{
-    BMP280_ADDR, CounterClock, I2C_FROM_BMP280, I2C_FROM_CONSUMER, I2C_FROM_PCF8591, I2C_IRQ,
-    I2C_TO_TIMER, I2cCounts, OP_I2C_COUNTS, PCF8591_ADDR, Timeout, TimerClient,
+    BMP280_ADDR, CounterClock, I2C_FROM_BMP280, I2C_FROM_PCF8591, I2C_IRQ, I2C_TO_TIMER, I2cCounts,
+    OP_I2C_COUNTS, PCF8591_ADDR, Timeout, TimerClient,
 };
 use sel4_microkit::ipc::{self, Event};
 use sel4_microkit::{
@@ -64,15 +64,15 @@ impl Desk {
     /// Answers one call. It looks only at the queue and the counts, so the
     /// answer never waits for the bus.
     fn answer(&self, channel: Channel, message: MessageInfo) -> MessageInfo {
+        let Some(client) = CLIENTS.iter().position(|(c, _)| *c == channel) else {
+            return MessageInfo::new(I2C_UNKNOWN, 0);
+        };
         let n = message.count();
-        if (channel, message.label(), n) == (I2C_FROM_CONSUMER, OP_I2C_COUNTS, 0) {
+        if message.label() == OP_I2C_COUNTS && n == 0 {
             let words = self.counts.get().to_words();
             with_msg_regs_mut(|mrs| mrs[..words.len()].copy_from_slice(&words));
             return MessageInfo::new(0, words.len());
         }
-        let Some(client) = CLIENTS.iter().position(|(c, _)| *c == channel) else {
-            return MessageInfo::new(I2C_UNKNOWN, 0);
-        };
         let mut words = [0u64; REPLY_WORDS];
         let mut queue = self.queue.borrow_mut();
         let reply =

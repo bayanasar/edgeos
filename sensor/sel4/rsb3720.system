@@ -95,9 +95,4 @@
         <end pd="consumer" id="1" pp="true" notify="false" />
         <end pd="timer" id="6" />
     </channel>
-
-    <channel>
-        <end pd="consumer" id="2" pp="true" notify="false" />
-        <end pd="i2c_imx" id="4" notify="false" />
-    </channel>
 </system>

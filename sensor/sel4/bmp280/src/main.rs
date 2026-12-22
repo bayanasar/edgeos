@@ -6,7 +6,7 @@
 #![no_std]
 #![no_main]
 
-use pd_common::{BMP280_ADDR, BMP280_ID, DRIVER_TO_I2C, I2cClient, driver};
+use pd_common::{BMP280_ADDR, BMP280_ID, DRIVER_TO_I2C, I2cClient, driver::Driver};
 use sel4_microkit::{Never, debug_println, protection_domain};
 use sensor_bmp280::Bmp280;
 
@@ -17,7 +17,12 @@ fn init() -> Never {
     // Initialised on demand and again after any error, so that a sensor
     // connected later, or one that lost its settings, is found.
     let mut ready = false;
-    driver::run("bmp280", |clock| {
+    let driver = Driver {
+        name: "bmp280",
+        sensor_id: BMP280_ID,
+        bus_counts: true,
+    };
+    driver.run(|clock| {
         if !ready {
             sensor.init(clock)?;
             ready = true;

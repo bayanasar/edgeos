@@ -6,7 +6,7 @@
 #![no_std]
 #![no_main]
 
-use pd_common::{DRIVER_TO_I2C, I2cClient, PCF8591_ADDR, PCF8591_ID, driver};
+use pd_common::{DRIVER_TO_I2C, I2cClient, PCF8591_ADDR, PCF8591_ID, driver::Driver};
 use sel4_microkit::{Never, debug_println, protection_domain};
 use sensor_pcf8591::Pcf8591;
 
@@ -23,5 +23,10 @@ fn init() -> Never {
         PCF8591_ID,
         1,
     );
-    driver::run("pcf8591", |clock| adc.read(clock))
+    let driver = Driver {
+        name: "pcf8591",
+        sensor_id: PCF8591_ID,
+        bus_counts: false,
+    };
+    driver.run(|clock| adc.read(clock))
 }

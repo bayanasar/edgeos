@@ -12,10 +12,17 @@ use sensor_matrix::{MATRIX_PUSH, next_start};
 use sensor_wire::{SAMPLE_WORDS, sample_to_words};
 
 use crate::fault::{self, Fault};
-use crate::{DRIVER_TO_MATRIX, DRIVER_TO_TIMER, TimerClient, TimerClock};
+use crate::{
+    DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER, TimerClient, TimerClock, i2c_counts,
+};
 
-/// How many samples a driver takes before it prints, once, how they went.
-const REPORT_AFTER: u32 = 25;
+/// A driver prints twice, once each, how things went: after this many samples
+/// plus its sensor's ID its own pushes and sleeps, and three samples later,
+/// if it is asked to, the bus's counts. Printing is slow, and slower under a
+/// budget: at 115200 baud a budget of 100 us in 1000 is about a character a
+/// millisecond. So the lines are short enough to be out before the next sample
+/// starts, and no two drivers print for the same frame.
+const REPORT_AFTER: u32 = 20;
 
 /// Puts `sample` in the slot of the driver that calls. The label of a refusal
 /// if it is not accepted.
@@ -30,40 +37,58 @@ pub fn push(matrix: Channel, sample: &Sample) -> Result<(), u64> {
     }
 }
 
-/// Takes a sample with `read` for every frame, for ever. It prints why there is
-/// none when that starts and not each time, because printing is slow.
-pub fn run<E: Debug>(name: &str, mut read: impl FnMut(&TimerClock) -> Result<Sample, E>) -> Never {
-    let clock = TimerClock::new(TimerClient::new(DRIVER_TO_TIMER));
-    let (mut failing, mut refused) = (false, 0u32);
-    let mut left = REPORT_AFTER;
-    loop {
-        clock.sleep_until(next_start(clock.now()));
-        match read(&clock) {
-            Ok(sample) => {
-                failing = false;
-                if push(DRIVER_TO_MATRIX, &sample).is_err() {
-                    refused = refused.saturating_add(1);
+/// A driver's place among the others.
+pub struct Driver {
+    pub name: &'static str,
+    pub sensor_id: u32,
+    /// Whether it prints the counts of the I2C controller's domain. One driver
+    /// is enough.
+    pub bus_counts: bool,
+}
+
+impl Driver {
+    /// Takes a sample with `read` for every frame, for ever. It prints why
+    /// there is none when that starts and not each time.
+    pub fn run<E: Debug>(self, mut read: impl FnMut(&TimerClock) -> Result<Sample, E>) -> Never {
+        let clock = TimerClock::new(TimerClient::new(DRIVER_TO_TIMER));
+        let (mut failing, mut refused) = (false, 0u32);
+        let mut n = 0u32;
+        loop {
+            clock.sleep_until(next_start(clock.now()));
+            match read(&clock) {
+                Ok(sample) => {
+                    failing = false;
+                    if push(DRIVER_TO_MATRIX, &sample).is_err() {
+                        refused = refused.saturating_add(1);
+                    }
+                }
+                Err(e) => {
+                    if !failing {
+                        debug_println!("{}: no sample: {e:?}", self.name);
+                    }
+                    failing = true;
                 }
             }
-            Err(e) => {
-                if !failing {
-                    debug_println!("{name}: no sample: {e:?}");
-                }
-                failing = true;
-            }
+            fault::event(&[Fault::Stop, Fault::Spin]);
+            n = n.saturating_add(1);
+            self.report(n, refused, &clock);
         }
-        fault::event(&[Fault::Stop, Fault::Spin]);
-        if left > 0 {
-            left -= 1;
-            if left == 0 {
-                let s = clock.sleeps();
-                debug_println!(
-                    "{name}: after {REPORT_AFTER} samples: refused={refused} sleeps: timer={} early={} spun={}",
-                    s.timer,
-                    s.early,
-                    s.spun
-                );
-            }
+    }
+
+    fn report(&self, n: u32, refused: u32, clock: &TimerClock) {
+        let own = REPORT_AFTER + self.sensor_id;
+        if n == own {
+            debug_println!(
+                "{}: samples={n} refused={refused} {}",
+                self.name,
+                clock.sleeps()
+            );
+        }
+        if n == own + 3
+            && self.bus_counts
+            && let Some(counts) = i2c_counts(DRIVER_TO_I2C)
+        {
+            debug_println!("I2C_WAITS: {counts}");
         }
     }
 }

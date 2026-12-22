@@ -13,7 +13,7 @@ mod stand_in;
 
 use core::ptr::NonNull;
 
-use pd_common::{TMU_ID, driver};
+use pd_common::{TMU_ID, driver::Driver};
 use sel4_microkit::{Never, debug_println, memory_region_symbol, protection_domain};
 use sensor_imx_tmu::{ImxTmu, Regs, TRIM};
 
@@ -48,5 +48,10 @@ fn init() -> Never {
     let regs = stand_in::StandIn::over(regs);
     let mut tmu = ImxTmu::start(regs, TMU_ID, 1);
     debug_println!("tmu: started, calibrated: {}", tmu.calibrated());
-    driver::run("tmu", |clock| tmu.read(clock))
+    let driver = Driver {
+        name: "tmu",
+        sensor_id: TMU_ID,
+        bus_counts: false,
+    };
+    driver.run(|clock| tmu.read(clock))
 }

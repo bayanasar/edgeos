@@ -121,37 +121,39 @@ frames() { # as slots
 # A sleep ended early is one that the timer's measured rate got wrong, and one
 # that spun found the timer no help. Neither has been seen in any run.
 sleeps() { # log what driver number
-    check "$1" "$3: after 25 samples: refused=0 sleeps: timer=$4 early=0 spun=0" \
+    check "$1" "$3: samples=[0-9]* refused=0 timer=$4 early=0 spun=0" \
         "$2: every sleep of the $3 driver ended by the timer, and no push refused"
 }
 
 check_images() {
     frames empty.log 'empty bus' "$missing" "$missing" "$missing"
-    sleeps empty.log 'empty bus' bmp280 25
+    sleeps empty.log 'empty bus' bmp280 21
     check empty.log 'bmp280: no sample: Bus(Timeout)' \
         'empty bus: every transfer ends in a timeout'
-    check empty.log 'I2C_WAITS: transfers=25 irq=0 expired=25 early=0 polled=0 ' \
+    check empty.log 'I2C_WAITS: transfers=24 irq=0 expired=24 early=0 polled=0 ' \
         'empty bus: the timer, not the controller, ended every wait, at its deadline'
 
-    # 5 transfers to start the BMP280 and 3 for each sample, a sleep for its
-    # start-up, and one for each sample's time and one for its conversion.
+    # A driver prints how its sleeps ended after 21, 22 or 23 samples, and the
+    # BMP280's the counts of the bus after 24. The BMP280 takes 5 transfers to
+    # start and 3 for each sample, a sleep for its start-up, and one for each
+    # sample's time and one for its conversion.
     frames bmp280.log 'BMP280 alone' "$fresh, $air" "$missing" "$missing"
-    sleeps bmp280.log 'BMP280 alone' bmp280 51
-    check bmp280.log 'I2C_WAITS: transfers=80 irq=0 expired=0 early=0 polled=0 ' \
+    sleeps bmp280.log 'BMP280 alone' bmp280 43
+    check bmp280.log 'I2C_WAITS: transfers=77 irq=0 expired=0 early=0 polled=0 ' \
         'BMP280 alone: no byte was waited for'
 
     frames two.log 'both sensors' "$fresh, $air" "$fresh, $volts" "$missing"
-    sleeps two.log 'both sensors' bmp280 51
-    sleeps two.log 'both sensors' pcf8591 25
-    check two.log 'I2C_WAITS: transfers=180 irq=0 expired=0 early=0 polled=0 ' \
-        'both sensors: 80 and 100 transfers ran'
+    sleeps two.log 'both sensors' bmp280 43
+    sleeps two.log 'both sensors' pcf8591 22
+    check two.log 'I2C_WAITS: transfers=173 irq=0 expired=0 early=0 polled=0 ' \
+        'both sensors: 77 and 96 transfers ran'
 
     frames two-adc-missing.log 'PCF8591 missing' "$fresh, $air" "$missing" "$missing"
-    sleeps two-adc-missing.log 'PCF8591 missing' bmp280 51
+    sleeps two-adc-missing.log 'PCF8591 missing' bmp280 43
     check two-adc-missing.log 'pcf8591: no sample: Bus(Timeout)' \
         'PCF8591 missing: its transfers end in timeouts'
-    check two-adc-missing.log 'I2C_WAITS: transfers=105 irq=0 expired=25 early=0 polled=0 answered=[1-9]' \
-        'PCF8591 missing: 80 transfers of the BMP280 ran, and calls were answered while the others hung'
+    check two-adc-missing.log 'I2C_WAITS: transfers=101 irq=0 expired=24 early=0 polled=0 answered=[1-9]' \
+        'PCF8591 missing: 77 transfers of the BMP280 ran, and calls were answered while the others hung'
 
     frames three-no-unit.log 'all three drivers' "$fresh, $air" "$fresh, $volts" "$missing"
     check three-no-unit.log 'tmu: no sample: NotReady' \
@@ -161,10 +163,10 @@ check_images() {
     # the PCF8591's.
     three='all three sensors, bytes that take 90 us'
     frames three.log "$three" "$fresh, $air" "$fresh, $volts" "$fresh, $chip"
-    sleeps three.log "$three" bmp280 51
-    sleeps three.log "$three" pcf8591 25
-    sleeps three.log "$three" tmu 25
-    check three.log 'I2C_WAITS: transfers=180 irq=941 expired=0 early=0 polled=0 answered=[1-9]' \
+    sleeps three.log "$three" bmp280 43
+    sleeps three.log "$three" pcf8591 22
+    sleeps three.log "$three" tmu 23
+    check three.log 'I2C_WAITS: transfers=173 irq=905 expired=0 early=0 polled=0 answered=[1-9]' \
         "$three: the interrupt ended the wait for each, and calls were answered meanwhile"
 
     # The BMP280 driver's transfers each wait for one that hangs, so its first
@@ -183,7 +185,7 @@ check_faults() {
     ends='F\{10\}S\{4\}-\{11\} age .* us'
     # What each driver prints once: it goes on, and matrix answers its pushes.
     goes_on() { # log what driver
-        check "$1" "$3: after 25 samples: refused=0 " "$2: the $3 driver goes on, and its pushes are taken"
+        check "$1" "$3: samples=2[1-3] refused=0 " "$2: the $3 driver goes on, and its pushes are taken"
     }
 
     # One driver goes wrong, and the other two notice nothing.
@@ -200,12 +202,15 @@ check_faults() {
     check pcf8591-lies.log 'LIAR_RESULT: pushes=25 wrong=0' \
         'pcf8591-lies: each push got the answer it should'
 
-    # The bus is held low from some point on. What is not on it goes on.
+    # The bus's domain stops, or a chip holds the bus low from some point on.
+    # What is not on it goes on.
+    frames i2c-stops.log i2c-stops 'F\{7\}S\{4\}-\{14\} age .* us' \
+        'F\{7\}S\{4\}-\{14\} age .* us' "$fresh, $chip"
     frames i2c-stuck.log i2c-stuck 'F\{9\}S\{4\}-\{12\} age .* us' "$ends" "$fresh, $chip"
 
     # Everything rests on timer: silence, and nothing worse.
     check timer-stops.log 'faulting PD: timer' 'timer-stops: the timer domain has stopped'
-    absent timer-stops.log 'FRAMES\|I2C_WAITS\|after 25' 'timer-stops: nothing is printed any more'
+    absent timer-stops.log 'FRAMES\|I2C_WAITS\|samples=' 'timer-stops: nothing is printed any more'
 
     # Without matrix there are no frames, and the consumer notices.
     slots matrix-stops.log matrix-stops 'F\{9\}\.\{16\} age .* us' \

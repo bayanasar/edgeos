@@ -18,7 +18,8 @@ use core::time::Duration;
 
 use pd_common::{
     BMP280_ADDR, BMP280_ID, CounterClock, DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER,
-    ERR_REQUEST, OP_I2C_COUNTS, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, PCF8591_ADDR, TIMEOUT_PASSED,
+    ERR_REQUEST, I2cCounts, OP_I2C_COUNTS, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, PCF8591_ADDR,
+    TIMEOUT_PASSED,
 };
 use sel4_microkit::{
     Channel, MessageInfo, Never, debug_println, protection_domain, with_msg_regs_mut,
@@ -96,8 +97,9 @@ impl Flood {
         self.expect(I2C, I2C_SUBMIT, &own, LONGEST, INVALID);
         self.expect(I2C, I2C_COLLECT, &own, 1, I2C_UNKNOWN);
         self.expect(I2C, NONSENSE, &[], 0, I2C_UNKNOWN);
-        // Only the consumer may ask for the counts.
-        self.expect(I2C, OP_I2C_COUNTS, &[], 0, I2C_UNKNOWN);
+        if self.call(I2C, OP_I2C_COUNTS, &[], 0) != (0, I2cCounts::WORDS) {
+            self.wrong += 1;
+        }
 
         // A sample that would pass for the BMP280's, were it not for the
         // channel it comes on.
