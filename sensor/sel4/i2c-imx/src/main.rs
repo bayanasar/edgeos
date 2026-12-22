@@ -1,47 +1,110 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The i.MX I2C controller in a protection domain of its own. It holds the
 //! controller's register page and interrupt and nothing else: no pin
-//! multiplexing, no clocks, no other device. Its one client asks for
-//! transfers by protected procedure call; the bytes are copied in message
-//! registers. While a byte is on the bus the domain blocks until the
-//! controller interrupts or the timer's domain signals the deadline.
+//! multiplexing, no clocks, no other device. Each client submits a transfer,
+//! is signalled when it has ended, and collects the result
+//! (`sensor-i2c-queue`); the bytes are copied in message registers.
+//!
+//! The domain never waits inside a call. It answers each call before it
+//! receives the next, and starts a transfer only when it owes no one an
+//! answer. While a byte is on the bus it blocks where it receives everything
+//! else, so the controller's interrupt, the timer's signal and any client's
+//! call each wake it, and calls are answered during a transfer as they are
+//! between transfers.
 
 #![no_std]
 #![no_main]
 
+use core::cell::{Cell, RefCell};
 use core::ptr::NonNull;
 use core::time::Duration;
 
 use pd_common::{
-    CounterClock, ERR_REQUEST, I2C_FROM_BMP280, I2C_IRQ, I2C_TO_TIMER, OP_I2C_REPORT,
-    OP_I2C_TRANSFER, Timeout, TimerClient, wait_input,
+    CounterClock, I2C_FROM_BMP280, I2C_IRQ, I2C_TO_TIMER, OP_I2C_REPORT, Timeout, TimerClient,
 };
+use sel4_microkit::ipc::{self, Event};
 use sel4_microkit::{
-    Channel, ChannelSet, Handler, Infallible, MessageInfo, debug_println, memory_region_symbol,
-    protection_domain, with_msg_regs, with_msg_regs_mut,
+    Channel, MessageInfo, Never, debug_println, memory_region_symbol, protection_domain,
+    with_msg_regs, with_msg_regs_mut,
 };
 use sensor_core::bus::{BusError, Clock, I2c, Instant};
+use sensor_i2c_queue::Queue;
 use sensor_imx_i2c::{I2DR, IFDR_24MHZ_100KHZ, ImxI2c, Regs, Wait};
-use sensor_wire::{MAX_READ, REPLY_WORDS, REQUEST_WORDS, pack, request_from_words, status_label};
+use sensor_wire::{I2C_UNKNOWN, MAX_READ, REPLY_WORDS};
 
-/// The longest one transfer may hold the bus, whatever deadline the client
-/// sends: what Linux allows each byte (`i2c_imx_trx_complete`), and about 20
-/// times the longest transfer the wire format allows, 50 bytes or 4.5 ms at
-/// 100 kHz.
-const TRANSFER_CAP: Duration = Duration::from_millis(100);
+/// Each client's channel; its place here is its slot in the queue.
+const CLIENTS: [Channel; 1] = [I2C_FROM_BMP280];
 
-/// Blocks with [`wait_input`] for the controller's interrupt or the timer's
-/// signal, inside the protected procedure that serves a transfer. That is
-/// sound only because the domain has one client, blocked in the call being
-/// served (see [`wait_input`]). A second client needs a bus multiplexer in
-/// front of this domain, not a second channel into it.
-struct IrqWait {
+/// The longest one transfer may hold the bus, whatever deadline its client
+/// sends: about twice the longest the wire format allows, 50 bytes or 4.5 ms
+/// at 100 kHz. A client waits for at most one transfer of each other client
+/// before its own, so this is what a client whose transfers hang can cost the
+/// others, and it has to stay well below their own deadlines (50 ms in the
+/// sensor drivers).
+const TRANSFER_CAP: Duration = Duration::from_millis(10);
+
+/// What answering a call takes. The event loop and the wait inside a transfer
+/// share it.
+struct Desk {
+    queue: RefCell<Queue<{ CLIENTS.len() }>>,
+    counts: Cell<Counts>,
+}
+
+impl Desk {
+    /// Answers one call. It looks only at the queue and the counts, so the
+    /// answer never waits for the bus.
+    fn answer(&self, channel: Channel, message: MessageInfo) -> MessageInfo {
+        let Some(client) = CLIENTS.iter().position(|c| *c == channel) else {
+            return MessageInfo::new(I2C_UNKNOWN, 0);
+        };
+        let n = message.count();
+        if message.label() == OP_I2C_REPORT && n == 0 {
+            self.report();
+            return MessageInfo::new(0, 0);
+        }
+        let mut words = [0u64; REPLY_WORDS];
+        let mut queue = self.queue.borrow_mut();
+        let reply =
+            with_msg_regs(|mrs| queue.serve(client, message.label(), &mrs[..n], &mut words));
+        let k = reply.words;
+        with_msg_regs_mut(|mrs| mrs[..k].copy_from_slice(&words[..k]));
+        MessageInfo::new(reply.label, k)
+    }
+
+    fn count(&self, f: impl FnOnce(&mut Counts)) {
+        let mut counts = self.counts.get();
+        f(&mut counts);
+        self.counts.set(counts);
+    }
+
+    /// Prints the transfers so far and how their waits ended.
+    fn report(&self) {
+        let c = self.counts.get();
+        debug_println!(
+            "I2C_WAITS: transfers={} irq={} expired={} early={} polled={} answered={}",
+            c.transfers,
+            c.irq,
+            c.expired,
+            c.early,
+            c.polled,
+            c.answered
+        );
+    }
+}
+
+/// Blocks for the controller's interrupt or the timer's signal while a byte is
+/// on the bus, and answers the calls that arrive meanwhile.
+///
+/// It receives with the reply object of the domain's only event loop. That is
+/// sound because every call is answered before the next receive, here and in
+/// the loop, so the object holds no one's reply when a receive needs it.
+struct IrqWait<'a> {
     timer: TimerClient,
     deadline: Deadline,
     /// The interrupt was delivered and is masked until acknowledged, which
     /// waits until the driver has cleared the flag that raised it.
     ack_pending: bool,
-    counts: Counts,
+    desk: &'a Desk,
 }
 
 /// What the timer's domain said about the deadline last sent to it.
@@ -59,11 +122,13 @@ enum Deadline {
     Stopped,
 }
 
-/// How each wait ended, and how often the timer woke one early, so a run
-/// shows which path it took. A byte that completed before the driver looked
-/// at the status is not waited for, and not counted.
-#[derive(Default)]
+/// How many transfers ran, how each wait for a byte ended, and how often the
+/// timer woke one early, so a run shows which path it took. A byte that
+/// completed before the driver looked at the status is not waited for, and
+/// not counted.
+#[derive(Default, Clone, Copy)]
 struct Counts {
+    transfers: u32,
     /// Woken by the controller's interrupt.
     irq: u32,
     /// Ended in a timeout, the deadline passed by the counter clock: woken by
@@ -79,9 +144,11 @@ struct Counts {
     /// Returned without blocking, for the driver to poll, because the timer
     /// could not help.
     polled: u32,
+    /// Calls answered while a transfer waited for a byte.
+    answered: u32,
 }
 
-impl IrqWait {
+impl IrqWait<'_> {
     fn ack(&mut self) {
         if self.ack_pending {
             I2C_IRQ.irq_ack().unwrap();
@@ -91,12 +158,12 @@ impl IrqWait {
 
     /// Lets the driver look at the status again, without blocking.
     fn poll(&mut self) -> Result<(), BusError> {
-        self.counts.polled += 1;
+        self.desk.count(|c| c.polled += 1);
         Ok(())
     }
 }
 
-impl Wait for IrqWait {
+impl Wait for IrqWait<'_> {
     const INTERRUPT: bool = true;
 
     fn wait(&mut self, clock: &impl Clock, deadline: Instant) -> Result<(), BusError> {
@@ -106,11 +173,11 @@ impl Wait for IrqWait {
         let mut signalled = false;
         loop {
             if clock.now() >= deadline {
-                self.counts.expired += 1;
+                self.desk.count(|c| c.expired += 1);
                 return Err(BusError::Timeout);
             }
             if signalled {
-                self.counts.early += 1;
+                self.desk.count(|c| c.early += 1);
                 signalled = false;
             }
             match self.deadline {
@@ -129,15 +196,24 @@ impl Wait for IrqWait {
                     }
                 },
             }
-            let badge = wait_input();
-            if badge & (1 << I2C_TO_TIMER.index()) != 0 {
-                signalled = true;
-                self.deadline = Deadline::Unset;
-            }
-            if badge & (1 << I2C_IRQ.index()) != 0 {
-                self.counts.irq += 1;
-                self.ack_pending = true;
-                return Ok(());
+            match ipc::recv() {
+                Event::Protected(channel, message) => {
+                    ipc::reply(self.desk.answer(channel, message));
+                    self.desk.count(|c| c.answered += 1);
+                }
+                Event::Notified(channels) => {
+                    if channels.contains(I2C_TO_TIMER) {
+                        signalled = true;
+                        self.deadline = Deadline::Unset;
+                    }
+                    if channels.contains(I2C_IRQ) {
+                        self.desk.count(|c| c.irq += 1);
+                        self.ack_pending = true;
+                        return Ok(());
+                    }
+                }
+                // This domain has no children, so no fault can arrive.
+                Event::Fault(..) => {}
             }
         }
     }
@@ -172,93 +248,75 @@ impl Regs for Mmio {
 }
 
 #[protection_domain]
-fn init() -> HandlerImpl {
+fn init() -> Never {
     let regs = Mmio(memory_region_symbol!(i2c_regs: *mut u8));
     let clock = CounterClock::new();
     debug_println!(
         "i2c-imx: controller page mapped, counter at {} Hz, interrupt-driven",
         clock.hz()
     );
+    let desk = Desk {
+        queue: RefCell::new(Queue::new()),
+        counts: Cell::new(Counts::default()),
+    };
     let wait = IrqWait {
         timer: TimerClient::new(I2C_TO_TIMER),
         deadline: Deadline::Unset,
         ack_pending: false,
-        counts: Counts::default(),
+        desk: &desk,
     };
-    HandlerImpl {
-        i2c: ImxI2c::with_wait(regs, clock, IFDR_24MHZ_100KHZ, wait),
-        clock,
-        transfers: 0,
+    let i2c = ImxI2c::with_wait(regs, clock, IFDR_24MHZ_100KHZ, wait);
+    serve(&desk, i2c, clock)
+}
+
+/// The domain's event loop, in place of Microkit's. Microkit's sends an answer
+/// only together with its next receive, so it could not answer a submit and
+/// then start the transfer.
+fn serve(desk: &Desk, mut i2c: impl I2c, clock: CounterClock) -> ! {
+    // As Microkit's loop does before its first receive: an interrupt that
+    // came before the kernel had bound it to this domain stays masked until
+    // acknowledged (seL4 issue 1536).
+    I2C_IRQ.irq_ack().unwrap();
+    loop {
+        run_transfers(desk, &mut i2c, &clock);
+        match ipc::recv() {
+            Event::Protected(channel, message) => ipc::reply(desk.answer(channel, message)),
+            // Between transfers: the interrupt of a byte that completed before
+            // the driver needed to wait for it, or the signal of a deadline
+            // that was cancelled after it fired. The block is disabled, so its
+            // interrupt line is low and the interrupt can be acknowledged; the
+            // deadline needs nothing.
+            Event::Notified(channels) => {
+                if channels.contains(I2C_IRQ) {
+                    I2C_IRQ.irq_ack().unwrap();
+                }
+            }
+            Event::Fault(..) => {}
+        }
     }
 }
 
-struct HandlerImpl {
-    i2c: ImxI2c<Mmio, CounterClock, IrqWait>,
-    clock: CounterClock,
-    transfers: u32,
-}
-
-impl HandlerImpl {
-    /// Prints the transfers so far and how their waits ended.
-    fn report(&self) {
-        let c = &self.i2c.waiter().counts;
-        debug_println!(
-            "I2C_WAITS: transfers={} irq={} expired={} early={} polled={}",
-            self.transfers,
-            c.irq,
-            c.expired,
-            c.early,
-            c.polled
-        );
-    }
-}
-
-impl Handler for HandlerImpl {
-    type Error = Infallible;
-
-    fn protected(
-        &mut self,
-        channel: Channel,
-        msg_info: MessageInfo,
-    ) -> Result<MessageInfo, Self::Error> {
-        let n = msg_info.count();
-        if channel == I2C_FROM_BMP280 && msg_info.label() == OP_I2C_REPORT && n == 0 {
-            self.report();
-            return Ok(MessageInfo::new(0, 0));
-        }
-        if channel != I2C_FROM_BMP280 || msg_info.label() != OP_I2C_TRANSFER || n > REQUEST_WORDS {
-            return Ok(MessageInfo::new(ERR_REQUEST, 0));
-        }
-        let mut words = [0u64; REQUEST_WORDS];
-        with_msg_regs(|mrs| words[..n].copy_from_slice(&mrs[..n]));
-        let req = match request_from_words(&words[..n]) {
-            Ok(req) => req,
-            Err(e) => return Ok(MessageInfo::new(status_label(Err(e)), 0)),
+/// Runs the transfers that wait, one at a time, until none does, and signals
+/// each client as its own ends. A request whose deadline passed while it
+/// waited ends in a timeout without taking the bus.
+fn run_transfers(desk: &Desk, i2c: &mut impl I2c, clock: &CounterClock) {
+    loop {
+        let next = desk.queue.borrow_mut().start();
+        let Some((client, request)) = next else {
+            return;
         };
-        let cap = self.clock.now().checked_add(TRANSFER_CAP);
-        let deadline = cap.map_or(req.deadline, |cap| cap.min(req.deadline));
         let mut buf = [0u8; MAX_READ];
-        let read = &mut buf[..req.read_len];
-        let result = self.i2c.transfer(req.addr, req.write(), read, deadline);
-        self.transfers += 1;
-        if result.is_err() {
-            return Ok(MessageInfo::new(status_label(result), 0));
-        }
-        let mut out = [0u64; REPLY_WORDS];
-        let k = pack(read, &mut out);
-        with_msg_regs_mut(|mrs| mrs[..k].copy_from_slice(&out[..k]));
-        Ok(MessageInfo::new(0, k))
-    }
-
-    /// Notifications that arrive between transfers: the interrupt of a byte
-    /// that completed before the driver needed to wait for it, or the signal
-    /// of a deadline that was cancelled after it fired. The block is
-    /// disabled between transfers, so its interrupt line is low and the
-    /// interrupt can be acknowledged; the deadline needs nothing.
-    fn notified(&mut self, channels: ChannelSet) -> Result<(), Self::Error> {
-        if channels.contains(I2C_IRQ) {
-            I2C_IRQ.irq_ack().unwrap();
-        }
-        Ok(())
+        let read = &mut buf[..request.read_len];
+        let now = clock.now();
+        let status = if request.deadline <= now {
+            Err(BusError::Timeout)
+        } else {
+            let cap = now.checked_add(TRANSFER_CAP);
+            let deadline = cap.map_or(request.deadline, |cap| cap.min(request.deadline));
+            desk.count(|c| c.transfers += 1);
+            i2c.transfer(request.addr, request.write(), read, deadline)
+        };
+        desk.queue.borrow_mut().end(client, status, read);
+        CLIENTS[client].notify();
     }
 }

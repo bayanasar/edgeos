@@ -15,5 +15,6 @@ bench = false
 pd-common.workspace = true
 sel4-microkit.workspace = true
 sensor-core.workspace = true
-sensor-wire.workspace = true
+sensor-i2c-queue.workspace = true
 sensor-imx-i2c.workspace = true
+sensor-wire.workspace = true

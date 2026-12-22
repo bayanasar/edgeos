@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! What the sensor protection domains share: channel numbers and labels from
-//! `rsb3720.system`, the generic timer as a clock, an I2C client that calls
-//! the controller's domain, a timeout client that calls the timer's, and a
-//! wait on the domain's own endpoint for use inside a protected procedure.
+//! `rsb3720.system`, the generic timer as a clock, an I2C client that submits
+//! transfers to the controller's domain, a timeout client that calls the
+//! timer's, and a wait for the domain's own signals.
 
 #![no_std]
 
@@ -11,7 +11,10 @@ use core::arch::asm;
 use sel4_microkit::{Channel, MessageInfo, with_msg_regs, with_msg_regs_mut};
 use sensor_bmp280::Error;
 use sensor_core::bus::{BusError, Clock, I2c, Instant};
-use sensor_wire::{REQUEST_WORDS, request_to_words, status_from_label, unpack, words_for};
+use sensor_wire::{
+    I2C_COLLECT, I2C_PENDING, I2C_SUBMIT, REQUEST_WORDS, request_to_words, status_from_label,
+    unpack, words_for,
+};
 
 /// In the BMP280 domain: its channel to the I2C controller's domain.
 pub const BMP280_TO_I2C: Channel = Channel::new(0);
@@ -35,16 +38,15 @@ pub const TIMER_FROM_BMP280: Channel = Channel::new(2);
 /// In the BMP280 domain: its channel to the timer's domain.
 pub const BMP280_TO_TIMER: Channel = Channel::new(2);
 
-/// Label of an I2C transfer request; the reply's label is its status.
-pub const OP_I2C_TRANSFER: u64 = 1;
 /// Label of a request for one sample; the reply's label is
 /// [`sample_status`].
 pub const OP_READ_SAMPLE: u64 = 1;
 /// Label of a request that the controller's domain print how its waits have
-/// ended (`I2C_WAITS:`); the reply is empty. Printing at 115200 baud takes
-/// about 87 us a character, so it is asked for once, after the timed
-/// requests, not done in each transfer.
-pub const OP_I2C_REPORT: u64 = 2;
+/// ended (`I2C_WAITS:`), beside `sensor-wire`'s [`I2C_SUBMIT`] and
+/// [`I2C_COLLECT`]; the reply is empty. Printing at 115200 baud takes about
+/// 87 us a character, so it is asked for once, after the timed requests, not
+/// done in each transfer.
+pub const OP_I2C_REPORT: u64 = 3;
 /// Label of a request that the BMP280 domain pass [`OP_I2C_REPORT`] on to the
 /// controller's domain; the reply is empty.
 pub const OP_REPORT: u64 = 2;
@@ -132,8 +134,12 @@ impl Clock for CounterClock {
     }
 }
 
-/// [`I2c`] over protected procedure calls to the controller's domain. The
-/// bytes travel in message registers, copied both ways.
+/// [`I2c`] through the controller's domain: submits the transfer, blocks with
+/// [`wait_input`] until the domain signals that it has ended, and collects the
+/// result. The bytes travel in message registers, copied both ways.
+///
+/// The controller's domain ends every transfer at its deadline at the latest,
+/// and this client relies on it: if that domain stops, the wait does not end.
 pub struct I2cClient {
     channel: Channel,
 }
@@ -155,14 +161,24 @@ impl I2c for I2cClient {
         let mut words = [0u64; REQUEST_WORDS];
         let n = request_to_words(addr, write, read.len(), deadline, &mut words)?;
         with_msg_regs_mut(|mrs| mrs[..n].copy_from_slice(&words[..n]));
-        let reply = self.channel.pp_call(MessageInfo::new(OP_I2C_TRANSFER, n));
+        let reply = self.channel.pp_call(MessageInfo::new(I2C_SUBMIT, n));
         status_from_label(reply.label())?;
-        let need = words_for(read.len());
-        if reply.count() != need {
-            return Err(BusError::Io);
+        loop {
+            // The timer's signal can only be left from an earlier sleep here.
+            while wait_input() & (1 << self.channel.index()) == 0 {}
+            let reply = self.channel.pp_call(MessageInfo::new(I2C_COLLECT, 0));
+            if reply.label() == I2C_PENDING {
+                // The signal was an earlier transfer's.
+                continue;
+            }
+            status_from_label(reply.label())?;
+            let need = words_for(read.len());
+            if reply.count() != need {
+                return Err(BusError::Io);
+            }
+            with_msg_regs(|mrs| unpack(&mrs[..need], read));
+            return Ok(());
         }
-        with_msg_regs(|mrs| unpack(&mrs[..need], read));
-        Ok(())
     }
 }
 
@@ -221,13 +237,12 @@ pub const INPUT: sel4::cap::Endpoint = sel4::Cap::from_bits(1);
 /// takes an endpoint as well (`handleRecv` without a reply object), which is
 /// what is wanted here.
 ///
-/// This is how a protected procedure waits: it cannot return to Microkit's
-/// event loop, so it waits on the endpoint itself. With no reply object the
-/// reply owed to its caller is kept, and the notifications bound to the
-/// domain still arrive. That is sound only while the domain has one client,
-/// blocked in the call being served: a call arriving now would find no reply
-/// object, and its caller would be left inactive (seL4's `sendIPC`), with no
-/// fault and nothing logged.
+/// For a domain that no other calls, it is how the domain waits. A domain
+/// with exactly one client, blocked in the call being served, can also wait
+/// with it inside that call: with no reply object the reply it owes is kept.
+/// It must not be used while any other call can arrive: that call would find
+/// no reply object, and its caller would be left inactive (seL4's `sendIPC`),
+/// with no fault and nothing logged.
 pub fn wait_input() -> sel4::Badge {
     INPUT.cast::<sel4::cap_type::Notification>().wait().1
 }

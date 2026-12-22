@@ -4,7 +4,7 @@ The sensor stack on seL4: a timer, an I2C controller driver, the BMP280
 driver and a consumer, each in a Microkit protection domain of its own, for
 the Advantech RSB-3720 (NXP i.MX 8M Plus).
 
-Status: interrupt-driven, with a timer domain for deadlines and for the BMP280's conversions; samples a BMP280 on the board, and passes in QEMU's imx8mp-evk (`qemu.sh`) · Updated: 2026-11-20
+Status: interrupt-driven, with a timer domain for deadlines and for the BMP280's conversions; passes in QEMU's imx8mp-evk (`qemu.sh`). It sampled a BMP280 on the board before `i2c_imx` took transfers by submit, signal and collect; since then it has run in QEMU only · Updated: 2026-12-22
 
 ## Four domains
 
@@ -12,7 +12,7 @@ Status: interrupt-driven, with a timer domain for deadlines and for the BMP280's
 |---|---|---|---|
 | `timer` | 254 | GPT1's register page at `0x302d0000`, uncached, and its interrupt (SPI 55) | nothing |
 | `i2c_imx` | 253 | I2C4's register page at `0x30a50000`, uncached, and its interrupt (SPI 38) | `timer`, to set and cancel a deadline |
-| `bmp280` | 200 | no device | `i2c_imx`, once per transfer, and once to pass on the request for counts; `timer`, to set the end of each sleep |
+| `bmp280` | 200 | no device | `i2c_imx`, twice per transfer, and once to pass on the request for counts; `timer`, to set the end of each sleep |
 | `consumer` | 100 | nothing | `bmp280`, once per sample, and once for the counts of `bmp280` and `i2c_imx` |
 
 - `timer` runs `sensor-imx-gpt`. Each client has one of GPT1's three
@@ -26,23 +26,35 @@ Status: interrupt-driven, with a timer domain for deadlines and for the BMP280's
   read and dropped before the timed reads.
 - `i2c_imx` runs `sensor-imx-i2c` on the mapped page, with an
   interrupt-driven waiter. It cannot reach pin multiplexing, clocks or any
-  other device. While a byte is on the bus it blocks until the controller
-  interrupts or the timer signals the deadline, so lower priorities run in
+  other device. A client submits a transfer, is signalled when it has ended,
+  and collects the status and the bytes. Each client has one slot in the
+  domain's queue (`sensor-i2c-queue`), found by the channel its call arrived
+  on, and transfers run one at a time, round robin between the clients that
+  wait. The domain never waits inside a call: it answers each one before it
+  receives the next, so one reply object is enough however many clients it
+  has.
+- While a byte is on the bus `i2c_imx` blocks until the controller
+  interrupts, the timer signals the deadline or a client calls, and it
+  answers the call before it goes back to waiting; lower priorities run in
   the meantime. What still spins, per transfer: 50 us after enabling the
   controller, and at most three waits for the bus to turn busy or idle
   (after the start, after a repeated start, and for the stop), each at most
   1 ms and normally about one bit time. So a transfer keeps lower
   priorities waiting about 3 ms at worst and normally some tens of
   microseconds, where the polled version could keep them waiting the whole
-  transfer. A transfer holds the bus for at most 100 ms, whatever deadline
-  the client asks for. If the timer does not count, the domain polls
-  instead, and that 100 ms is again how long lower priorities may wait.
+  transfer. A transfer holds the bus for at most 10 ms, whatever deadline
+  the client asks for: about twice the longest transfer allowed, 50 bytes or
+  4.5 ms, and well under the 50 ms the sensor drivers give theirs, so a
+  client whose transfers hang does not make another's time out. If the timer
+  does not count, the domain polls instead, and that 10 ms is how long lower
+  priorities and calls may wait.
 - `i2c_imx` counts how its waits end: woken by the controller's interrupt
   (`irq`), ended at the deadline (`expired`), or returned to poll because
   the timer could not help (`polled`). Apart from those it counts the
   timer's signals that the counter clock overrules (`early`): a signal that
   comes while the deadline is still ahead, a little early or left from a
-  deadline already cancelled, after which the wait asks again. A byte
+  deadline already cancelled, after which the wait asks again. It also
+  counts the calls it answered during such waits (`answered`). A byte
   already complete when the driver first looks is not waited for and not
   counted, so `irq` above 0 is what shows the interrupt path was taken.
 - `i2c_imx` and `bmp280` now depend on `timer` to end every wait and every
@@ -50,15 +62,19 @@ Status: interrupt-driven, with a timer domain for deadlines and for the BMP280's
   interrupt were lost, a wait or a sleep would never end, with no fault and
   nothing logged, and the domains below would stay blocked in their calls.
   The polled version always ended in a timeout.
-- Inside a protected procedure `i2c_imx` and `bmp280` cannot return to
-  Microkit's event loop, so they block with `seL4_Wait` on their own
+- `i2c_imx` runs an event loop of its own instead of Microkit's, which sends
+  an answer only together with its next receive and so could not answer a
+  submit and then start the transfer. The loop uses `sel4-microkit`'s `ipc`
+  module, which is public but not documented: check it when moving to
+  another revision of rust-sel4.
+- `bmp280` does its work inside the call it is serving. There it cannot
+  return to Microkit's event loop, so it blocks with `seL4_Wait` on its own
   endpoint (`wait_input` in `common`), which keeps the reply owed to the
   caller and still receives the domain's notifications. That is sound only
   with one client, blocked in the call being served: a second client
-  calling in would find no reply object. More clients of `i2c_imx` need a
-  bus multiplexer in front of it.
-- `bmp280` runs `sensor-bmp280` unchanged, over an `I2c` that calls
-  `i2c_imx`. The bytes are copied both ways in message registers
+  calling in would find no reply object.
+- `bmp280` runs `sensor-bmp280` unchanged, over an `I2c` that submits to
+  `i2c_imx` and collects. The bytes are copied both ways in message registers
   (`sensor-wire`): at most 16 written and 32 read per transfer. Its
   sleeps, 2 ms after a reset, 5.5 ms for each conversion and 1 ms between
   status polls, block: each asks `timer` for a signal at its end and waits
@@ -71,8 +87,8 @@ Status: interrupt-driven, with a timer domain for deadlines and for the BMP280's
   one else waiting. Then it asks `bmp280` for the counts, which `bmp280`
   prints as `BMP280_SLEEPS: timer=... early=... spun=...` and passes on to
   `i2c_imx`, which prints
-  `I2C_WAITS: transfers=... irq=... expired=... early=... polled=...`; and
-  it prints a summary:
+  `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`;
+  and it prints a summary:
   `SENSOR_RESULT: samples=... nak=... timeout=... other=... of 5`.
   The counts wait until the end because a line at 115200 baud takes about
   4 ms to print, which would swamp the timing of a transfer.
@@ -99,11 +115,11 @@ nightly in `rust-toolchain.toml`; both steps install it into the work
 directory, not on the host.
 
 The portable crates build and test on stable from `..`:
-`cargo test -p sensor-imx-i2c -p sensor-imx-gpt -p sensor-wire`. The
-controller driver is tested against a register model of the controller with
-the fake bus's devices behind it, including the BMP280 driver end to end,
-polled and interrupt-driven; the timer driver against a register model of
-the timer.
+`cargo test -p sensor-imx-i2c -p sensor-i2c-queue -p sensor-imx-gpt -p sensor-wire`.
+The controller driver is tested against a register model of the controller
+with the fake bus's devices behind it, including the BMP280 driver end to
+end, polled and interrupt-driven; the queue in every order of 8 steps that 3
+clients can take; the timer driver against a register model of the timer.
 
 ## Run in QEMU
 
@@ -253,6 +269,8 @@ not they are muxed. A sensor on the bus will.
 
 ## Not yet covered
 
+- `i2c_imx` with submit, signal and collect on the board. The results on the
+  board above are from before that change.
 - A transfer ended by the timer's deadline on the board; QEMU covers it.
 - Pins and clocks set by a component of the system rather than the boot
   loader.

@@ -9,18 +9,19 @@
   priority. The boot loader leaves the controller clocked; its pads must be
   muxed to I2C, and GPT1 clocked, before the image starts.
 
-  i2c_imx and bmp280 each serve exactly one client: one channel only may
-  have its pp="true" end calling each. Both block inside the call they are
-  serving, so a second domain calling either would be left inactive, with
-  no fault and nothing logged. Another client of i2c_imx needs a bus
-  multiplexer in front of it first. timer never blocks in a call and gives
-  each client one of GPT1's three compares: i2c_imx the first, bmp280 the
-  second. A third client may have the third compare, but a channel here is
-  not enough: timer's CLIENTS table needs an entry for it, and common its
-  channel constants. Without them timer answers its calls with ERR_REQUEST,
-  which the client's TimerClient takes for a timer that does not count, so
-  the client would spin or poll with nothing logged. A fourth client needs
-  another timer.
+  timer and i2c_imx answer every call without waiting, so each can serve
+  several clients. timer gives each client one of GPT1's three compares:
+  i2c_imx the first, bmp280 the second. i2c_imx gives each a slot in its
+  queue. A channel here is not enough for a new client: it needs a place in
+  the server's CLIENTS table, and common its channel constants. Without them
+  the server refuses its calls. For i2c_imx that is an I/O error on every
+  transfer. A TimerClient takes the refusal for a timer that does not count,
+  so the client would spin or poll with nothing logged. A fourth client of
+  timer needs another timer.
+
+  bmp280 serves exactly one client: one channel only may have its pp="true"
+  end calling it. It blocks inside the call it is serving, so a second domain
+  calling it would be left inactive, with no fault and nothing logged.
 -->
 <system>
     <memory_region name="i2c4_regs" size="0x1000" phys_addr="0x30a50000" />
