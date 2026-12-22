@@ -262,8 +262,9 @@ fn serve(desk: &Desk, mut i2c: impl I2c, clock: CounterClock) -> ! {
             Event::Protected(channel, message) => ipc::reply(desk.answer(channel, message)),
             // Between transfers: the interrupt of a byte that completed before
             // the driver needed to wait for it, or the signal of a deadline
-            // that was cancelled after it fired. The block is disabled, so its
-            // interrupt line is low and the interrupt can be acknowledged; the
+            // that was cancelled after it fired. The driver has cleared the
+            // flag that held the interrupt line up and disabled the block, so
+            // the interrupt can be acknowledged and does not come again; the
             // deadline needs nothing.
             Event::Notified(channels) => {
                 if channels.contains(I2C_IRQ) {

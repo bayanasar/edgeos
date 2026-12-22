@@ -73,6 +73,11 @@ struct Model {
     irq: bool,
     /// A byte is on the bus and has not completed.
     in_flight: bool,
+    /// A byte completes just after the wait for it has timed out.
+    late: bool,
+    /// The interrupt line. Only clearing IIF lowers it: whether disabling the
+    /// block does is not known, and in QEMU's model it does not.
+    line: bool,
     /// Bytes put on the bus.
     bytes: usize,
     /// Times the driver waited, and transfers it finished.
@@ -102,6 +107,8 @@ impl Model {
             no_start: false,
             irq: false,
             in_flight: false,
+            late: false,
+            line: false,
             bytes: 0,
             waits: 0,
             finishes: 0,
@@ -129,8 +136,14 @@ impl Model {
         if self.irq {
             self.in_flight = true;
         } else {
-            self.iif = true;
+            self.complete();
         }
+    }
+
+    fn complete(&mut self) {
+        self.in_flight = false;
+        self.iif = true;
+        self.line |= self.control & I2CR_IIEN != 0;
     }
 
     fn device(&mut self, addr: u8) -> Option<&mut Box<dyn FakeDevice>> {
@@ -293,6 +306,7 @@ impl Regs for Model {
             I2SR => {
                 // Written as 0, IIF and IAL clear.
                 self.iif &= value & I2SR_IIF != 0;
+                self.line &= self.iif;
                 self.ial &= value & I2SR_IAL != 0;
             }
             I2DR => self.write_data(value),
@@ -335,9 +349,13 @@ impl Wait for Interrupt {
         if m.control & I2CR_IIEN == 0 {
             m.violation("waited with the interrupt disabled");
         }
+        if m.late {
+            m.complete();
+            clock.sleep_until(deadline);
+            return Err(BusError::Timeout);
+        }
         if m.in_flight {
-            m.in_flight = false;
-            m.iif = true;
+            m.complete();
             return Ok(());
         }
         if !m.hang {
@@ -406,6 +424,7 @@ fn assert_released(model: &Model) {
     assert!(model.violations.is_empty(), "{:?}", model.violations);
     assert_eq!(model.control, 0, "the block is left disabled");
     assert_eq!(model.busy, model.held, "the bus is released");
+    assert!(!model.line, "its interrupt line is left raised");
 }
 
 #[test]
@@ -712,6 +731,21 @@ fn interrupt_driven_byte_that_never_finishes_times_out() {
     assert_eq!(m.waits, 1);
     assert_eq!(m.finishes, 1);
     assert!(m.log.is_empty());
+    assert_released(&m);
+}
+
+#[test]
+fn a_byte_that_finishes_too_late_leaves_no_interrupt_behind() {
+    let mut model = Model::with(counter(0x50));
+    model.late = true;
+    let (shared, mut i2c) = interrupt_driven(model);
+    assert_eq!(
+        i2c.transfer(0x50, &[0], &mut [0], deadline()),
+        Err(BusError::Timeout)
+    );
+    drop(i2c);
+    let m = shared.0.borrow();
+    assert_eq!((m.waits, m.finishes), (1, 1));
     assert_released(&m);
 }
 

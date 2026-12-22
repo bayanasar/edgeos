@@ -230,6 +230,10 @@ impl<R: Regs, C: Clock, W: Wait> ImxI2c<R, C, W> {
             self.set_control(control & !(I2CR_MSTA | I2CR_MTX));
             result = self.wait_bus(false, Instant::from_nanos(i64::MAX));
         }
+        // A byte that timed out may have completed since. The flag holds the
+        // interrupt line up, and disabling the block need not lower it: in
+        // QEMU's model the line then stays up until the next transfer.
+        self.clear_flags(I2SR_IIF | I2SR_IAL);
         self.set_control(0);
         result
     }
