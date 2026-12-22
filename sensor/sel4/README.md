@@ -444,7 +444,7 @@ frame was there 25.1 us after its time at the least, 25.6 in the median, 26.5 fo
 
 ### On the board with a domain that goes wrong
 
-`build.sh board-faults`, one run each. Of the first 25 frames, the first is missing
+`build.sh board-faults`, one run each if nothing else is said. Of the first 25 frames, the first is missing
 in both sensors' slots for the reason above, and is not counted here. The faults begin as in
 QEMU, but a second of nothing but transfers makes 2500 of them.
 
@@ -466,7 +466,7 @@ No frame is left out in these, and no transfer of another driver ends early.
 
 **A crash costs one frame on this build.** In `bmp280-stops`, `pcf8591-leaves` and
 `i2c-stops` the slots go as in QEMU, but every slot is stale once, one frame is
-left out and the next is 4 to 11 ms late. Microkit's monitor runs at the highest
+left out and the next is 4 to 11 ms late, the same in 3 runs of each. Microkit's monitor runs at the highest
 priority and prints 1366 characters about the domain that crashed, which takes
 over 100 ms at 115200 baud. It prints only where the kernel does, so a release build
 is presumed not to have this. In QEMU a character takes no time.
