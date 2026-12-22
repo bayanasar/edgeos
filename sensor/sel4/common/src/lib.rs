@@ -31,6 +31,8 @@ pub const TIMER_FROM_BMP280: Channel = Channel::new(2);
 pub const TIMER_FROM_PCF8591: Channel = Channel::new(3);
 /// In the timer's domain: the matrix's domain.
 pub const TIMER_FROM_MATRIX: Channel = Channel::new(4);
+/// In the timer's domain: the domain of the chip's thermal sensor.
+pub const TIMER_FROM_TMU: Channel = Channel::new(5);
 /// In the timer's domain: the consumer.
 pub const TIMER_FROM_CONSUMER: Channel = Channel::new(6);
 

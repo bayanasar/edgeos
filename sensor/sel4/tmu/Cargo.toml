@@ -1,0 +1,21 @@
+[package]
+name = "pd-tmu"
+version = "0.1.0"
+description = "The chip's own thermal sensor: holds its register page, a client of the timer and matrix domains that serves no one"
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tmu"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+# For QEMU only, never for the board: see src/stand_in.rs.
+stand-in = []
+
+[dependencies]
+pd-common.workspace = true
+sel4-microkit.workspace = true
+sensor-imx-tmu.workspace = true

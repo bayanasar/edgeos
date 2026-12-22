@@ -3,9 +3,10 @@
 # Build the sensor protection domains into Microkit images for the RSB-3720.
 #
 #   build.sh sdk   WORK   Microkit SDK for the RSB-3720, in WORK/microkit
-#   build.sh image WORK   WORK/out/sensor.img from rsb3720.system, and
-#                         WORK/out/two-sensors.img from two-sensors.system;
-#                         in WORK/out/qemu-only, images for qemu.sh alone
+#   build.sh image WORK   in WORK/out, sensor.img from rsb3720.system,
+#                         two-sensors.img from two-sensors.system and
+#                         matrix.img from matrix.system; in WORK/out/qemu-only,
+#                         images for qemu.sh alone
 #
 # Both steps run in the pinned seL4 build image. WORK holds the sources,
 # a Rust toolchain of its own and the outputs; nothing is installed on the
@@ -90,6 +91,7 @@ image)
         }
         domains /work/out --workspace --exclude pd-flood
         domains /work/out/qemu-only -p pd-i2c-imx --features byte-time
+        domains /work/out/qemu-only -p pd-tmu --features stand-in
         # In the PCF8591 driver's place, in the system file that ships.
         domains /work/out/qemu-only/flood -p pd-flood
         mv /work/out/qemu-only/flood/flood.elf /work/out/qemu-only/flood/pcf8591.elf
@@ -117,11 +119,12 @@ image)
         }
         pack rsb3720.system sensor /work/out
         pack two-sensors.system two-sensors /work/out
-        pack two-sensors.system qemu-only/two-sensors /work/out/qemu-only /work/out
+        pack matrix.system matrix /work/out
+        pack matrix.system qemu-only/matrix /work/out/qemu-only /work/out
         pack two-sensors.system qemu-only/flood \
             /work/out/qemu-only/flood /work/out/qemu-only /work/out
     "
-    echo "Images: $work/out/sensor.img $work/out/two-sensors.img"
+    echo "Images: $work/out/"{sensor,two-sensors,matrix}.img
     ;;
 *) usage ;;
 esac

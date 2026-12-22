@@ -1,15 +1,16 @@
 # sensor/sel4
 
-The sensor stack on seL4: a timer, an I2C controller driver, one or two sensor
-drivers, a domain that makes time-aligned frames of their samples and a
+The sensor stack on seL4: a timer, an I2C controller driver, one to three
+sensor drivers, a domain that makes time-aligned frames of their samples and a
 consumer of the frames, each in a Microkit protection domain of its own, for
 the Advantech RSB-3720 (NXP i.MX 8M Plus).
 
-Status: a frame every 100 ms from one or two sensors; passes in QEMU's imx8mp-evk (`qemu.sh`). On the board a BMP280 was sampled before `i2c_imx` took transfers by submit, signal and collect, and before there were frames; since then the images have run in QEMU only · Updated: 2026-12-22
+Status: a frame every 100 ms from one to three sensors; passes in QEMU's imx8mp-evk (`qemu.sh`). On the board a BMP280 was sampled before `i2c_imx` took transfers by submit, signal and collect, and before there were frames; since then the images have run in QEMU only · Updated: 2026-12-22
 
-There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
+There are three images. `rsb3720.system` has one sensor, the BMP280, and makes
 `sensor.img`. `two-sensors.system` adds a PCF8591 on the same bus and makes
-`two-sensors.img`.
+`two-sensors.img`. `matrix.system` adds the chip's own thermal sensor and makes
+`matrix.img`.
 
 ## The domains
 
@@ -19,7 +20,8 @@ There are two images. `rsb3720.system` has one sensor, the BMP280, and makes
 | `i2c_imx` | 253 | I2C4's register page at `0x30a50000`, uncached, and its interrupt (SPI 38) | `timer`, to set and cancel a deadline |
 | `matrix` | 252 | no device | `timer`, to set the time of the next frame |
 | `bmp280` | 200 | no device | `i2c_imx`, twice per transfer; `timer`, to set the end of each sleep; `matrix`, once per sample |
-| `pcf8591`, in `two-sensors.system` | 200 | no device | as `bmp280` |
+| `pcf8591`, not in `rsb3720.system` | 200 | no device | as `bmp280` |
+| `tmu`, in `matrix.system` | 200 | the thermal unit's register page at `0x30260000`, uncached | `timer`, to set the end of each sleep; `matrix`, once per sample |
 | `consumer` | 100 | no device | `matrix`, once per frame; `timer`, to notice that frames have stopped; `i2c_imx`, for its counts |
 
 The first three are servers: each answers a call at once from its own state and
@@ -33,11 +35,11 @@ may block for as long as their sensor or the next frame takes.
   at the earliest, and a client is signalled once the clock says that its
   deadline has passed, so if the compare matches a little early the domain
   sets it again and the client never sees it. The domain never blocks in a
-  call, so it can serve them all. It measures the timer's
-  rate against the counter at start, spinning for 16 ms, with each counter
-  read timed from both sides so the read's own time does not skew the rate.
-  A count read straight after the timer's register writes comes back late,
-  so one is read and dropped before the timed reads.
+  call, so it can serve them all. It measures the timer's rate against the
+  counter at start, spinning for 16 ms, with each counter read timed from both
+  sides so the read's own time does not skew the rate. A count read straight
+  after the timer's register writes comes back late, so one is read and
+  dropped before the timed reads.
 - `i2c_imx` runs `sensor-imx-i2c` on the mapped page, with an
   interrupt-driven waiter. It cannot reach pin multiplexing, clocks or any
   other device. A client submits a transfer, is signalled when it has ended,
@@ -96,7 +98,12 @@ may block for as long as their sensor or the next frame takes.
   once, after 25 samples: woken by the timer's signal at the end (`timer`),
   signals the counter clock overrules (`early`, after which it asks again),
   and sleeps spun to the end because the timer could not help (`spun`).
-- These two and `consumer` wait with `seL4_Wait` on their own endpoint
+- `tmu` runs `sensor-imx-tmu` on the mapped page, with the same loop. It has
+  no clock and no fuses, so the boot loader must leave the unit clocked and
+  calibrated. It prints at start whether it is calibrated, and each sample has
+  a flag if not. How old a reading is, is not known: Linux's driver does not
+  say how often the unit converts.
+- The drivers and `consumer` wait with `seL4_Wait` on their own endpoint
   (`wait_input` in `common`), because they have no Microkit event loop to
   return to. That is sound because no channel lets another domain call them.
 - `matrix` runs `sensor-matrix`. Each driver has a slot, found by the channel
@@ -104,20 +111,20 @@ may block for as long as their sensor or the next frame takes.
   the domain closes a frame from the newest sample in each slot, signals
   `consumer` and hands the frame out when asked. It calls no driver and never
   waits inside a call, so a driver that stops makes its own slot stale, then
-  missing, and changes nothing else. A slot whose driver is not in the system
-  file is always missing: there are three, and nothing fills the third yet.
+  missing, and changes nothing else. There are always three slots, and one
+  whose driver is not in the system file is always missing.
 - `consumer` fetches each frame when it is signalled. After every 25 it prints
   a line for each slot, with one letter a frame (`F` fresh, `S` stale, `-`
   missing, `R` refused), the lowest and highest age of the samples and the
   lowest and highest value of each channel. Then it prints the counts of
   `i2c_imx` as
   `I2C_WAITS: transfers=... irq=... expired=... early=... polled=... answered=...`
-  and a summary: `FRAMES_RESULT: frames=... gaps=... malformed=...`. A gap is a
-  frame that was not closed or not fetched. If no frame comes for 5 periods it
-  prints what it has and says so. A line at 115200 baud takes milliseconds to
-  print, more under a budget, so frames that close meanwhile are not counted
-  as gaps. For the same reason `i2c_imx` hands its counts out and never prints
-  in a call: every client would wait for the line.
+  and a summary: `FRAMES_RESULT: frames=... gaps=... malformed=...`. A gap is
+  a frame that was not closed or not fetched. If no frame comes for 5 periods
+  it prints what it has and says so. A line at 115200 baud takes milliseconds
+  to print, more under a budget, so frames that close meanwhile are not
+  counted as gaps. For the same reason `i2c_imx` hands its counts out and
+  never prints in a call: every client would wait for the line.
 - Each driver and `consumer` may run for at most 100 us in any 1000 us
   (`budget` and `period` in the system files). One that never blocks would
   otherwise keep every domain below it from running. The servers' time on
@@ -132,7 +139,7 @@ granting and revoking a page.
 
 ```sh
 bash build.sh sdk /tmp/sensor-work     # Microkit SDK with an rsb3720 board
-bash build.sh image /tmp/sensor-work   # sensor.img and two-sensors.img in /tmp/sensor-work/out
+bash build.sh image /tmp/sensor-work   # the three images in /tmp/sensor-work/out
 ```
 
 The SDK step clones Microkit 2.3.0 and seL4 16.0.0, applies
@@ -147,13 +154,13 @@ nightly in `rust-toolchain.toml`; both steps install it into the work
 directory, not on the host.
 
 The portable crates build and test on stable from `..`:
-`cargo test -p sensor-imx-i2c -p sensor-i2c-queue -p sensor-imx-gpt -p sensor-deadlines -p sensor-matrix -p sensor-wire`.
+`cargo test -p sensor-imx-i2c -p sensor-i2c-queue -p sensor-imx-gpt -p sensor-imx-tmu -p sensor-deadlines -p sensor-matrix -p sensor-wire`.
 The controller driver is tested against a register model of the controller
-with the fake bus's devices behind it, including the BMP280 driver end to
-end, polled and interrupt-driven; the queue in every order of 8 steps that 3
-clients can take; the timer driver against a register model of the timer; the
-deadlines in every order of 5 steps that 3 clients can take; the frames at
-the edges of their rule and in every order of 6 steps.
+with the fake bus's devices behind it, including the BMP280 driver end to end,
+polled and interrupt-driven; the queue in every order of 8 steps that 3
+clients can take; the timer's and the thermal unit's drivers against register
+models; the deadlines in every order of 5 steps that 3 clients can take; the
+frames at the edges of their rule and in every order of 6 steps.
 
 ## Run in QEMU
 
@@ -161,25 +168,27 @@ the edges of their rule and in every order of 6 steps.
 bash qemu.sh /tmp/sensor-work          # after build.sh image
 ```
 
-Runs both images on QEMU's `imx8mp-evk`: `sensor.img` with I2C4 empty and
-with a BMP280's registers on it, `two-sensors.img` with both sensors and
-with the PCF8591 missing. It checks what 25 frames in a row held, slot by slot,
-and the counts of the controller domain's waits and the drivers' sleeps. `qemu.sh` says where QEMU's machine differs from the board: it needs
-a stub in place of the secure firmware's interrupt setup, its I2C controller
-completes bytes at once and does not flag a refused address, and its timer
-runs at a different rate. So QEMU checks the domains, the calls between
-them, the copy of every byte, the frames, two clients sharing the bus, calls
-answered while a transfer waits, the timer domain's timeouts and the drivers'
-sleeps on the timer.
+Runs the images on QEMU's `imx8mp-evk`: `sensor.img` with I2C4 empty and with
+a BMP280's registers on it, `two-sensors.img` with both sensors and with the
+PCF8591 missing, and `matrix.img` with both. It checks what 25 frames in a row
+held, slot by slot, and the counts of the controller domain's waits and the
+drivers' sleeps. `qemu.sh` says where QEMU's machine differs from the board:
+it needs a stub in place of the secure firmware's interrupt setup, its I2C
+controller completes bytes at once and does not flag a refused address, its
+timer runs at a different rate, and it has no thermal unit. So QEMU checks the
+domains, the calls between them, the copy of every byte, the frames, two
+clients sharing the bus, calls answered while a transfer waits, the timer
+domain's timeouts and the drivers' sleeps on the timer.
 
 For what needs a transfer to last, `build.sh image` also makes images for QEMU
 alone, in `out/qemu-only`. Their `i2c_imx` has the feature `byte-time`: it
 does not look at a byte's completion until 90 us have passed, and then lets
-the controller's interrupt, still raised, wake it as on the board. A fifth run
-puts both sensors on such an image. A sixth has `flood` in the PCF8591
-driver's place, with that driver's channels, priority and budget: a client
-that always has a hanging transfer waiting or on the bus, and calls both
-servers as fast as its budget allows, with requests good and bad.
+the controller's interrupt, still raised, wake it as on the board. Their `tmu`
+has the feature `stand-in`: it runs over registers of its own in place of the
+unit. One run puts all three sensors on such an image. Another has `flood` in
+the PCF8591 driver's place, with that driver's channels, priority and budget:
+a client that always has a hanging transfer waiting or on the bus, and calls
+both servers as fast as its budget allows, with requests good and bad.
 
 ## Run on the RSB-3720
 
@@ -210,6 +219,16 @@ u-boot=> mw.l 0x3038b580 0x10000000; mw.l 0x30384100 3
 I2C4 reaches header UIO2: pin 16 SDA, 18 SCL, 19 3.3 V, 20 GND (RSB-3720
 user manual, ed. 1, section 2.4.2.20).
 
+`tmu` needs the thermal unit clocked, and is presumed to hang the chip if it is
+not. Nobody has looked at how U-Boot leaves it. Its clock gate is at the
+address below (from Linux's `clk-imx8mp.c`), and bit 7 of the second register
+says whether the calibration was loaded:
+
+```
+u-boot=> md.l 0x30384620 1      # thermal unit's gate
+u-boot=> md.l 0x3026003c 1      # TRIM, only if the gate is on
+```
+
 ## Result in QEMU with frames (2026-12-22)
 
 `qemu.sh` passes. In each run below no frame is left out of the 25, and the
@@ -222,17 +241,20 @@ with every sleep of the drivers ended by the timer, none early.
 | BMP280 alone | fresh in all | 52 to 54 ms | not in this image | |
 | both sensors | fresh in all | 52 to 54 ms | fresh in all | 60 ms |
 | PCF8591 missing | fresh in all | 42 to 44 ms | missing in all | |
-| both, bytes that take 90 us | fresh in all | 44 to 52 ms | fresh in all | 57 ms |
+| all three, bytes that take 90 us | fresh in all | 44 to 52 ms | fresh in all | 57 ms |
 | `flood` in place of the PCF8591 driver | missing in the first, then fresh in 24 | 28 to 48 ms | missing in all | |
 
 Every sample in them has the values that the host tests compute from the same
 registers. A sample starts 60 ms before its frame, so the age says how long it
 took to get to the reading: beside the missing PCF8591 the BMP280 waits 10 ms
 for a transfer that hangs. Beside `flood` each of its transfers does, and its
-first sample, which has the sensor's start-up before it, misses its frame.
-With bytes that take 90 us, `transfers=180 irq=941 expired=0`: 941 is the
-number of bytes on the bus, so the controller's interrupt ended the wait for
-each.
+first sample, which has the sensor's start-up before it, misses its frame. The
+thermal unit's slot is missing in all of them but the run with all three
+sensors, where stand-in registers fill it: fresh in all, 60 ms old. In
+`matrix.img` itself, which QEMU gives no thermal unit, `tmu` says once
+`no sample: NotReady` and the other two slots are fresh in all. With bytes
+that take 90 us, `transfers=180 irq=941 expired=0`: 941 is the number of bytes
+on the bus, so the controller's interrupt ended the wait for each.
 
 ## Results on the board and in QEMU before there were frames
 
@@ -343,8 +365,8 @@ not they are muxed. A sensor on the bus will.
 ## Not yet covered
 
 - Anything on the board since `i2c_imx` took transfers by submit, signal and
-  collect: two clients of the controller, `matrix`, the frames, and a
-  PCF8591.
+  collect: two clients of the controller, `matrix`, the frames, a PCF8591 and
+  the thermal unit.
 - A transfer ended by the timer's deadline on the board; QEMU covers it.
 - Pins and clocks set by a component of the system rather than the boot
   loader.

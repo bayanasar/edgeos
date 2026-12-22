@@ -18,6 +18,9 @@
 #   90 us (i2c-imx/src/byte_time.rs), so it blocks as it does on the board.
 # - Its GPT runs the oscillator source at 16 MHz and ignores the oscillator
 #   prescaler; the timer domain measures the rate in any case.
+# - It has no thermal unit: the page reads 0, so no result is ever ready. The
+#   images in out/qemu-only have a build of the unit's domain over registers
+#   that stand in for it (tmu/src/stand_in.rs).
 # - Its GPT gains up to one count each time a compare is written or enabled
 #   (imx_gpt_compute_next_timeout restarts it from a rounded count). A compare
 #   set before the controller domain sets a deadline for every byte matches
@@ -39,7 +42,7 @@ source "$script_dir/../../kernel_architecture/sel4/pins.sh"
 [[ $# -eq 1 ]] || { echo "usage: $0 WORK" >&2; exit 2; }
 work=$(cd -- "$1" && pwd)
 docker_work=${DOCKER_WORKSPACE:-$work}
-for image_file in sensor.img two-sensors.img qemu-only/{two-sensors,flood}.img; do
+for image_file in {sensor,two-sensors,matrix}.img qemu-only/{matrix,flood}.img; do
     [[ -f $work/out/$image_file ]] || {
         echo "No $work/out/$image_file: run build.sh image first" >&2
         exit 1
@@ -97,7 +100,8 @@ PY
     run two-sensors.img 1 two.log $bmp280 $pcf8591 &
     run two-sensors.img 1 two-adc-missing.log $bmp280 &
     wait
-    run qemu-only/two-sensors.img 1 two-byte-time.log $bmp280 $pcf8591 &
+    run matrix.img 1 three-no-unit.log $bmp280 $pcf8591 &
+    run qemu-only/matrix.img 1 three.log $bmp280 $pcf8591 &
     run qemu-only/flood.img 2 flood.log $bmp280 &
     wait
 '
@@ -117,6 +121,7 @@ fresh='F\{25\} age [45]....\.\.[45].... us'
 missing='-\{25\} age none us'
 # What the host tests compute from the same registers and codes.
 air='100526390\.\.100526390 e-3 Pa, 3106\.\.3106 e-2 C'
+chip='37\.\.37 e0 C, 41\.\.41 e0 C'
 volts='0\.\.0 e-3 V, 825\.\.825 e-3 V, 1650\.\.1650 e-3 V, 3287\.\.3287 e-3 V'
 
 state() { # pattern
@@ -125,10 +130,10 @@ state() { # pattern
     *) echo 'fresh in 25 frames in a row, with the right values' ;;
     esac
 }
-frames() { # log what bmp280-pattern pcf8591-pattern [what the BMP280 is]
-    check "$1" "FRAMES_SLOT bmp280: $3" "$2: the BMP280 ${5:-$(state "$3")}"
+frames() { # log what bmp280-pattern pcf8591-pattern tmu-pattern [what the BMP280 is]
+    check "$1" "FRAMES_SLOT bmp280: $3" "$2: the BMP280 ${6:-$(state "$3")}"
     check "$1" "FRAMES_SLOT pcf8591: $4" "$2: the PCF8591 $(state "$4")"
-    check "$1" "FRAMES_SLOT tmu: $missing" "$2: a driver that is not there $(state "$missing")"
+    check "$1" "FRAMES_SLOT tmu: $5" "$2: the thermal unit $(state "$5")"
     check "$1" 'FRAMES_RESULT: frames=25 gaps=0 malformed=0' "$2: no frame left out"
 }
 # A sleep ended early is one that the timer's measured rate got wrong, and one
@@ -138,7 +143,7 @@ sleeps() { # log what driver number
         "$2: every sleep of the $3 driver ended by the timer, and no push refused"
 }
 
-frames empty.log 'empty bus' "$missing" "$missing"
+frames empty.log 'empty bus' "$missing" "$missing" "$missing"
 sleeps empty.log 'empty bus' bmp280 25
 check empty.log 'bmp280: no sample: Bus(Timeout)' \
     'empty bus: every transfer ends in a timeout'
@@ -147,35 +152,41 @@ check empty.log 'I2C_WAITS: transfers=25 irq=0 expired=25 early=0 polled=0 ' \
 
 # 5 transfers to start the BMP280 and 3 for each sample, a sleep for its
 # start-up, and one for each sample's time and one for its conversion.
-frames bmp280.log 'BMP280 alone' "$fresh, $air" "$missing"
+frames bmp280.log 'BMP280 alone' "$fresh, $air" "$missing" "$missing"
 sleeps bmp280.log 'BMP280 alone' bmp280 51
 check bmp280.log 'I2C_WAITS: transfers=80 irq=0 expired=0 early=0 polled=0 ' \
     'BMP280 alone: no byte was waited for'
 
-frames two.log 'both sensors' "$fresh, $air" "$fresh, $volts"
+frames two.log 'both sensors' "$fresh, $air" "$fresh, $volts" "$missing"
 sleeps two.log 'both sensors' bmp280 51
 sleeps two.log 'both sensors' pcf8591 25
 check two.log 'I2C_WAITS: transfers=180 irq=0 expired=0 early=0 polled=0 ' \
     'both sensors: 80 and 100 transfers ran'
 
-frames two-adc-missing.log 'PCF8591 missing' "$fresh, $air" "$missing"
+frames two-adc-missing.log 'PCF8591 missing' "$fresh, $air" "$missing" "$missing"
 sleeps two-adc-missing.log 'PCF8591 missing' bmp280 51
 check two-adc-missing.log 'pcf8591: no sample: Bus(Timeout)' \
     'PCF8591 missing: its transfers end in timeouts'
 check two-adc-missing.log 'I2C_WAITS: transfers=105 irq=0 expired=25 early=0 polled=0 answered=[1-9]' \
     'PCF8591 missing: 80 transfers of the BMP280 ran, and calls were answered while the others hung'
 
+frames three-no-unit.log 'all three drivers' "$fresh, $air" "$fresh, $volts" "$missing"
+check three-no-unit.log 'tmu: no sample: NotReady' \
+    'all three drivers: the thermal unit, which QEMU does not have, is never ready'
+
 # 41 bytes to start the BMP280, 16 for each of its samples and 20 for each of
 # the PCF8591's.
-frames two-byte-time.log 'bytes that take 90 us' "$fresh, $air" "$fresh, $volts"
-sleeps two-byte-time.log 'bytes that take 90 us' bmp280 51
-sleeps two-byte-time.log 'bytes that take 90 us' pcf8591 25
-check two-byte-time.log 'I2C_WAITS: transfers=180 irq=941 expired=0 early=0 polled=0 answered=[1-9]' \
-    'bytes that take 90 us: the interrupt ended the wait for each, and calls were answered meanwhile'
+three='all three sensors, bytes that take 90 us'
+frames three.log "$three" "$fresh, $air" "$fresh, $volts" "$fresh, $chip"
+sleeps three.log "$three" bmp280 51
+sleeps three.log "$three" pcf8591 25
+sleeps three.log "$three" tmu 25
+check three.log 'I2C_WAITS: transfers=180 irq=941 expired=0 early=0 polled=0 answered=[1-9]' \
+    "$three: the interrupt ended the wait for each, and calls were answered meanwhile"
 
 # The BMP280 driver's transfers each wait for one that hangs, so its first
 # sample, which has the start-up before it, misses its frame.
-frames flood.log 'PCF8591 driver flooding' "-F\{24\} age [2-5]....\.\.[2-5].... us, $air" "$missing" \
+frames flood.log 'PCF8591 driver flooding' "-F\{24\} age [2-5]....\.\.[2-5].... us, $air" "$missing" "$missing" \
     'missing in the first frame, then fresh in 24, with the right values'
 check flood.log 'FLOOD_RESULT: calls=[1-9][0-9]\{3,\} transfers=[1-9][0-9]\+ wrong=0 ' \
     'PCF8591 driver flooding: over 1000 calls, each answered as promised'
