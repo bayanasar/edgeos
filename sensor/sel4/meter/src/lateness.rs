@@ -71,14 +71,16 @@ fn init() -> Never {
     }
     debug_println!();
     for (i, name) in SLOT_NAMES.iter().enumerate() {
-        debug_println!(
-            "LATENESS {name}: fresh={} stale={} other={} age {}..{} us",
+        debug_print!(
+            "LATENESS {name}: fresh={} stale={} other={} age ",
             fresh[i],
             stale[i],
-            other[i],
-            ages[i].0,
-            ages[i].1
+            other[i]
         );
+        match ages[i] {
+            (u128::MAX, _) => debug_println!("none"),
+            (low, high) => debug_println!("{low}..{high} us"),
+        }
     }
     debug_println!("LATENESS_RESULT: done");
     loop {

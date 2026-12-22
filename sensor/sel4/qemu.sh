@@ -122,7 +122,9 @@ frames() { # as slots
         "$2: no frame left out, and each less than 10 ms after its time"
 }
 # A sleep ended early is one that the timer's measured rate got wrong, and one
-# that spun found the timer no help. Neither has been seen in any run.
+# that spun found the timer no help. Neither has been seen here. On the board 1
+# sleep spun in each of 2 runs: presumably the driver's budget ran out between
+# its look at the clock and its call, and the sleep's end passed meanwhile.
 sleeps() { # log what driver number
     check "$1" "$3: samples=[0-9]* refused=0 timer=$4 early=0 spun=0" \
         "$2: every sleep of the $3 driver ended by the timer, and no push refused"
