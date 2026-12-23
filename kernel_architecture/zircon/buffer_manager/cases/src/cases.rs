@@ -360,11 +360,13 @@ fn read_only(env: &Env, report: &mut Report, buffer: zx::Vmo) -> Outcome {
     let result = raise(&rig, grant.address, 2, Some(region_handle(&rig)?));
     let what = "raising it through the grant region is refused";
     report.expect(what, result.is_err(), format_args!("{result:?}"));
-    // A write by system call must not reach the buffer either.
+    // A write by system call must not reach the buffer either. It has to be tried: the kernel refuses
+    // it with one of these, or it goes through to somewhere else. Any other error is the test's own.
     let stalled = stall(&rig.attacker, grant.address, true);
     let status = stalled.and_then(|()| release(&rig.attacker).status);
     let what = "zx_process_write_memory does not change it";
-    report.expect(what, intact(&buffer), format_args!("{status:?}"));
+    let tried = matches!(status, Ok(()) | Err(Status::INVALID_ARGS | Status::NOT_SUPPORTED));
+    report.expect(what, tried && intact(&buffer), format_args!("{status:?}"));
     let came = rig.retrieve(5_000)?;
     report.expect("the buffer comes back unchanged", came && intact(&buffer), "");
 

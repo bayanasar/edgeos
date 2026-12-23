@@ -149,6 +149,8 @@ def main():
             sys.exit(f"{name}: its text is not in {file} exactly once")
         logs = pathlib.Path(os.environ.get("LOGS", "mutants")) / name
         logs.mkdir(parents=True, exist_ok=True)
+        for old_log in logs.glob("*.log"):
+            old_log.unlink()
         try:
             path.write_text(source.replace(old, new))
             with open(logs / "build.txt", "w") as output:
