@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: BSD-3-Clause
+
+import("//build/rust/rustc_binary.gni")
+import("//build/rust/rustc_library.gni")
+import("//build/testing/boot_tests/boot_test.gni")
+import("//build/testing/boot_tests/kernel_zbi_test.gni")
+import("//build/zbi/kernel_cmdline.gni")
+import("//build/zbi/zbi_input.gni")
+import("//src/bringup/bin/userboot/tests/rust_zbi_test_executable.gni")
+import("//zircon/kernel/params.gni")
+
+if (is_fuchsia) {
+  rustc_library("buffer_manager") {
+    edition = "2024"
+    source_root = "manager/src/lib.rs"
+    sources = [
+      "manager/src/device.rs",
+      "manager/src/lib.rs",
+      "manager/src/region.rs",
+    ]
+    deps = [ "//sdk/rust/zx" ]
+  }
+
+  rustc_library("wire") {
+    testonly = true
+    edition = "2024"
+    source_root = "wire/src/lib.rs"
+    sources = [ "wire/src/lib.rs" ]
+  }
+
+  # As rust_zbi_test_executable() makes one, but without the command line that
+  # would have userboot start it.
+  rustc_binary("client.bin") {
+    testonly = true
+    edition = "2024"
+    output_name = "zircon_buffers_client"
+    source_root = "client/src/main.rs"
+    sources = [
+      "client/src/main.rs",
+      "client/src/probe.rs",
+      "client/src/stall.rs",
+    ]
+    _static = [
+      "//build/config/fuchsia:fdio_config",
+      "//build/config/fuchsia:dynamic_rust_standard_library",
+    ]
+    configs += _static
+    configs -= _static
+    _fdio_stub = "//src/bringup/bin/userboot/tests:fdio_stub"
+    rustflags =
+        [ "-Lnative=" + rebase_path(
+              get_label_info(_fdio_stub, "target_out_dir") + "/fdio_stub",
+              root_build_dir) ]
+    deps = [
+      ":wire",
+      "//sdk/lib/c/stubs",
+      "//sdk/rust/zx",
+      "//src/lib/fuchsia-runtime",
+      _fdio_stub,
+    ]
+    exclude_toolchain_tags = [ "uses-shadow" ]
+  }
+
+  zbi_input("client") {
+    testonly = true
+    prefix = "zbi-test"
+    deps = [ ":client.bin" ]
+  }
+
+  rust_zbi_test_executable("cases") {
+    output_name = "zircon_buffers_cases"
+    source_root = "cases/src/main.rs"
+    sources = [
+      "cases/src/cases.rs",
+      "cases/src/clients.rs",
+      "cases/src/dma.rs",
+      "cases/src/main.rs",
+      "cases/src/report.rs",
+      "cases/src/rig.rs",
+      "cases/src/timing.rs",
+    ]
+    deps = [
+      ":buffer_manager",
+      ":wire",
+      "//sdk/lib/c/rust",
+      "//sdk/rust/zx",
+      "//src/bringup/lib/userboot/rust:program",
+      "//src/lib/fuchsia-async",
+      "//src/lib/fuchsia-runtime",
+      "//src/lib/process_builder",
+    ]
+  }
+
+  # Case 3 needs zx_process_write_memory. Eng and userdebug builds have it, user
+  # builds do not.
+  kernel_cmdline("debugging-syscalls") {
+    testonly = true
+    args = [ "kernel.enable-debugging-syscalls=true" ]
+  }
+}
+
+if (current_toolchain == default_toolchain) {
+  kernel_zbi_test("zircon-buffers") {
+    generate_cuckoo = false
+    deps = [
+      ":cases",
+      ":client",
+      ":debugging-syscalls",
+    ]
+    environments = kernel_test_environments
+  }
+}
