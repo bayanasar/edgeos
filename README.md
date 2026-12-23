@@ -1,8 +1,8 @@
 # eco — edge compute open toolkit
 
 Generic, reusable pieces of an SoC / edge / ML-sensor platform: seL4 tooling
-today; sensor drivers, memory, filesystem and inter-driver protocol as they
-stabilise.
+and a Zircon buffer manager today; sensor drivers, memory, filesystem and
+inter-driver protocol as they stabilise.
 
 ## Status — read this before using anything here
 
@@ -16,6 +16,9 @@ back by revoking the capability. The
 [RDC owner](kernel_architecture/sel4/rdc_owner/README.md) does the same for a
 device on the i.MX 8M Plus, which has no IOMMU, through that chip's region
 filter.
+The [Zircon buffer manager](kernel_architecture/zircon/buffer_manager/README.md)
+passes and takes back buffers on Zircon, which cannot revoke a handle. It has run
+in QEMU only.
 
 ### Licensing
 
@@ -42,6 +45,7 @@ from the first push.
 kernel_architecture/
   sel4/        seL4test build and QEMU runner, IOMMU gate, zero-copy handoff,
                RDC owner, RSB-3720 overlay
+  zircon/      buffer manager and the attacks on it
 sensor/        portable sensor drivers in Rust; sensor-core interface
 ```
 
