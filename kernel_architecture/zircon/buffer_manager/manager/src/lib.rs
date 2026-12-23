@@ -76,7 +76,9 @@ pub enum Error {
     /// The move failed. Some pages may have moved, so the contents are cleared and the buffer is the
     /// manager's again.
     Lost(Status),
-    /// The client's address space did not take the mapping. The buffer is still the manager's.
+    /// The client's address space did not take the mapping, and the grant was taken back at once. A
+    /// movable buffer is the manager's again. A fixed one may not be back yet, as after `take_back`:
+    /// then `poll` tells when it is.
     Unmappable(Status),
     Status(Status),
 }
@@ -113,7 +115,7 @@ enum State {
         to: ClientId,
         deadline: MonotonicInstant,
     },
-    /// Unmapped, but something still holds the slice. Fixed buffers only.
+    /// Unmapped or never quite mapped, but something still holds the slice. Fixed buffers only.
     Returning {
         from: ClientId,
         deadline: MonotonicInstant,
@@ -228,6 +230,11 @@ impl Manager {
     }
 
     /// Lends a fixed buffer that is the manager's.
+    ///
+    /// If that fails with `Error::Unmappable`, the client may have reached the buffer all the same.
+    /// The kernel puts the mapping in place first, and the call can still fail after that, for
+    /// example because the client destroys the region in between. A system call that found the
+    /// mapping by then holds the slice. So the failed grant is taken back like any other.
     pub fn lend(
         &mut self,
         id: BufferId,
@@ -252,12 +259,18 @@ impl Manager {
             Access::ReadWrite => VmoChildOptions::SLICE,
         };
         let slice = vmo.create_child(options, 0, buffer.len as u64)?;
-        let address = client
-            .region
-            .map(buffer.offset, &slice, 0, buffer.len, access)
-            .map_err(Error::Unmappable)?;
+        let mapped = client.region.map(buffer.offset, &slice, 0, buffer.len, access);
+        // Before anything is asked about the buffer: this handle would keep it from coming back.
+        drop(slice);
         buffer.state = State::Granted { to, deadline };
-        Ok(Grant { address, len: buffer.len })
+        let len = buffer.len;
+        match mapped {
+            Ok(address) => Ok(Grant { address, len }),
+            Err(status) => {
+                self.take_back(id)?;
+                Err(Error::Unmappable(status))
+            }
+        }
     }
 
     /// Takes a buffer back from the client that has it, which is not asked. A movable buffer is back
@@ -293,8 +306,9 @@ impl Manager {
             if let State::Granted { deadline, .. } = self.buffers[index].state
                 && deadline <= now
             {
-                // A move that failed has cleared the buffer, and it is the manager's again.
-                if self.take_back(id).unwrap_or(true) {
+                // An error is no answer to whether the buffer is back. The state is.
+                let _ = self.take_back(id);
+                if self.buffers[index].state == State::Idle {
                     events.push(Event::Returned(id));
                 }
             }
