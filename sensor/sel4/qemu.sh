@@ -85,7 +85,7 @@ check() { # log pattern what
     fi
 }
 absent() { # log pattern what
-    if grep -aq -- "$2" "$work/out/qemu/$1"; then
+    if [[ ! -s $work/out/qemu/$1 ]] || grep -aq -- "$2" "$work/out/qemu/$1"; then
         echo "FAILED: $3 (see $work/out/qemu/$1)"
         status=1
     else
@@ -249,6 +249,7 @@ check_faults() {
 
     # Everything rests on timer: silence, and nothing worse.
     check timer-stops.log 'faulting PD: timer' 'timer-stops: the timer domain has stopped'
+    check timer-spins.log 'timer: counts at [0-9]* Hz' 'timer-spins: the timer domain has started'
     absent timer-spins.log 'faulting PD' 'timer-spins: no domain has stopped'
     for name in timer-stops timer-spins; do
         absent $name.log 'FRAMES\|I2C_WAITS\|samples=' "$name: nothing is printed any more"
