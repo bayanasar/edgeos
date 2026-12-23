@@ -7,7 +7,8 @@ usage() {
     echo "  build  the image for the RSB-3720" >&2
     echo "  test   that the owner refuses to start on QEMU, which has no RDC" >&2
     echo "WORKSPACE must be prepared by: sel4test.sh prepare WORKSPACE" >&2
-    echo "Environment: BREAK (an owner that is broken on purpose: slot-29, dram-open, ports-open," >&2
+    echo "Environment: WATCH=1 (the measurement of transfers in progress)," >&2
+    echo "  BREAK (an owner that is broken on purpose: slot-29, dram-open, ports-open," >&2
     echo "  no-close, any-caller, page-too-long or any-right)," >&2
     echo "  DOCKER_WORKSPACE, TEST_TIMEOUT, BUILD_JOBS" >&2
     exit 2
@@ -32,6 +33,10 @@ fi
 build=build-rdc-owner
 config=(-DCROSS_COMPILER_PREFIX=aarch64-linux-gnu-
         -DKernelCustomDTSOverlay=/work/sel4test/projects/rdc_owner/rsb3720.dts)
+if [[ ${WATCH:-0} == 1 ]]; then
+    config+=(-DRDC_WATCH=ON)
+    build+=-watch
+fi
 [[ -z $break ]] || build+=-$break
 
 actual=$(git -C "$workspace/sel4test/.repo/manifests" rev-parse HEAD 2>/dev/null || true)

@@ -280,6 +280,9 @@ static void start_owner(void)
     move_to(&owner, csu);
     seL4_CPtr slot = sel4utils_mint_cap_to_process(&owner.proc, owner_ep, seL4_CanRead, 0);
     ZF_LOGF_IF(slot == 0, "endpoint");
+#ifdef RDC_WATCH
+    share(&owner, big.cap, WATCH_BUFFER_VA, seL4_CanRead);
+#endif
 
     char strings[4][WORD_STRING_SIZE];
     char *argv[4];
@@ -470,7 +473,11 @@ int main(void)
     start_driver();
     read_reference();
 
+#ifdef RDC_WATCH
+    run_inflight();
+#else
     run_checks();
+#endif
     finish();
     return 0;
 }

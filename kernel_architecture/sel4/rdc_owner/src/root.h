@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
-/* What the root task's parts share: main.c builds the system, checks.c uses it. */
+/* What the root task's parts share: main.c builds the system, checks.c and
+ * inflight.c use it. */
 #pragma once
 
 #include <stdbool.h>
@@ -12,10 +13,10 @@
 
 #include "driver_protocol.h"
 #include "owner_protocol.h"
+#include "watch.h"
 
 #define DEVICE_DOMAIN 2ul
 #define PAGE_WORDS    1024
-#define WATCH_EMPTY   0x5A5AA5A5u /* what a word holds until the device writes it */
 
 /* Blocks of the card: file data, and a block of zeros. */
 #define CARD_DATA  0xF500u
@@ -89,3 +90,4 @@ bool all_are(volatile const uint32_t *p, size_t words, uint32_t value);
 bool same(volatile const uint32_t *p, const uint32_t *q, size_t words);
 
 void run_checks(void);
+void run_inflight(void);

@@ -31,3 +31,5 @@ set(KernelIsMCS OFF CACHE BOOL "" FORCE)
 ApplyCommonReleaseVerificationSettings(TRUE FALSE)
 set(KernelPrinting ON CACHE BOOL "" FORCE)
 set(KernelArmExportVCNTUser ON CACHE BOOL "" FORCE)
+
+option(RDC_WATCH "Build the measurement of transfers in progress instead of the checks" OFF)

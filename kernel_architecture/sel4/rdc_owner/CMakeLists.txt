@@ -42,7 +42,15 @@ endforeach()
 include(cpio)
 MakeCPIO(archive.o "$<TARGET_FILE:rdc_owner>;$<TARGET_FILE:rdc_driver>")
 
-add_executable(rdc_root src/main.c src/checks.c archive.o)
+add_executable(rdc_root src/main.c archive.o)
+if(RDC_WATCH)
+    target_sources(rdc_owner PRIVATE src/watch.c)
+    target_compile_definitions(rdc_owner PRIVATE RDC_WATCH)
+    target_sources(rdc_root PRIVATE src/inflight.c)
+    target_compile_definitions(rdc_root PRIVATE RDC_WATCH)
+else()
+    target_sources(rdc_root PRIVATE src/checks.c)
+endif()
 target_compile_definitions(rdc_root PRIVATE RDC_PLATFORM="${PLATFORM}")
 target_link_libraries(
     rdc_root

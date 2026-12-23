@@ -14,6 +14,9 @@
 #include <sel4/sel4.h>
 
 #include "owner_protocol.h"
+#ifdef RDC_WATCH
+#include "watch.h"
+#endif
 
 static volatile uint32_t *rdc_page;
 
@@ -83,6 +86,11 @@ static answer_t serve_manager(seL4_Word call, seL4_Word length)
         return (answer_t) { rdc_retire(a), 0 };
     } else if (call == OWNER_VIOLATIONS && length == 1 && a <= 1) {
         return violations(a, true, 0);
+#ifdef RDC_WATCH
+    } else if (call == OWNER_WATCH && length == 4) {
+        error = watch_close(a, b, c, d);
+        return (answer_t) { error, WATCH_WORDS };
+#endif
     }
     return (answer_t) { RDC_E_CALL, 0 };
 }

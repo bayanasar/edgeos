@@ -26,4 +26,7 @@ enum {
     OWNER_CLOSE = 4,      /* handle */
     OWNER_RETIRE = 5,     /* domain */
     OWNER_VIOLATIONS = 6, /* 1 to clear them, which only the manager may; answers RDC_RECORDS words */
+#ifdef RDC_WATCH
+    OWNER_WATCH = 7,      /* see watch.h */
+#endif
 };
