@@ -37,6 +37,11 @@ which harms only itself.
   waiting for the signal. So take a buffer back some time before the deadline
   (`Manager::take_back`): at the deadline itself, a system call or a page fault
   that is at work on the buffer right then costs the client its life.
+  **A map call that fails does not mean that the buffer is free either.** The
+  kernel puts the mapping in place first, and the call can fail after that, when
+  the client destroys its region at that moment. A system call that found the
+  mapping in between holds the slice. So `Manager::lend` takes a failed grant
+  back like any other, and gives the buffer to nobody before the signal.
 - **Every grant has a deadline.** `Manager::poll` takes back what is overdue
   without asking.
 - **Devices.** The manager does not pin buffers for devices. `enforces` tells
@@ -54,7 +59,7 @@ A caller must know these rules, because the library cannot check them:
 
 | Path | What |
 |---|---|
-| `manager/` | the library `buffer_manager`, about 540 lines with comments |
+| `manager/` | the library `buffer_manager`, about 550 lines with comments |
 | `cases/` | the test: starts the clients and runs the cases; also the timing code |
 | `client/` | the client process, which does what it is told, hostile things included |
 | `wire/` | the messages between the two |
@@ -114,6 +119,7 @@ rule in question. It has to get through, or the case has shown nothing.
 | 9. The client has the handle of its window | | it makes every move fail, so no client may have it |
 | 10. The BTI is a stub | the manager does not call the link enforced | |
 | Deadline | a silent client loses the buffer on time; one that holds on to it is killed | |
+| Failed map. The client destroys its region in the middle of the map call, while its other threads work on what is mapped there; and the same with a slice that the test holds in place of such a call | nobody else gets the buffer before the signal | the failure is taken for the return: the slice reads the next owner's data |
 | No pager | a job policy keeps a client from making the pager for case 2 | |
 | DMA (x64, with QEMU's `edu`) | | a device behind a stub BTI writes into a buffer after it was unpinned and granted to somebody else |
 
@@ -122,7 +128,7 @@ move into an uncached window works. Upstream refuses it since `9442f49a249`
 (2026-11-25), because stale cache lines could then stand in for the data. The
 test prints `DIFFERS` for it and does not count it as passed.
 
-`host/mutants.py` breaks the manager in 14 places, one at a time, and checks
+`host/mutants.py` breaks the manager in 15 places, one at a time, and checks
 that a case aimed at that rule fails.
 
 ## What was run
@@ -135,8 +141,16 @@ At `6bf8761d8d4`, each boot with all the cases and their controls:
 | arm64, emulated (TCG), 4 CPUs | 3 | the same; without the DMA case |
 | x64, with the check of `9442f49a249` added to that kernel | 3 | all cases held, the uncached half of case 9 too |
 
-Each of the 14 broken managers was caught, one boot each on x64. The result
-counts for that kernel only: run the cases again on every other one.
+The result counts for that kernel only: run the cases again on every other one.
+Each of the 15 broken managers was caught, one boot each on x64.
+
+The race of the failed map was hit 10 times in every boot, which is where the
+check stops. With the 15th broken manager, which takes the failure for the
+return, 20 grants went out while the attacker's system call still held the
+buffer, and in 10 of them it wiped what the next owner had written.
+
+The arm64 control of case 4 damaged only 3 to 11 of 100,000 steps, so that case
+says less there than on x64.
 
 QEMU says nothing about the time a step takes on a board, nor about its caches.
 `cases/src/timing.rs` is for a board: with
