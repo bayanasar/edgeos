@@ -103,7 +103,7 @@ counterpart that must land.
 | The driver reads the RDC's addresses | faults |
 | Capabilities, counted slot by slot | 3 in the driver, none to the RDC; 4 in the owner |
 | The root task asks for the RDC's page again | cannot be made |
-| The CPU's cached view of a filled buffer | stale until it is invalidated |
+| The CPU's cached view of a filled buffer | the device's data once it is invalidated. How much was stale before is printed, not checked: all 1,024 words in each run |
 | The device is stopped in the middle of a transfer, its buffer still open | says it is idle, and writes no more |
 | The device is taken from the driver | the driver faults at its registers |
 | A domain is retired while its device runs on | the device finishes, and the rest of its data goes nowhere |

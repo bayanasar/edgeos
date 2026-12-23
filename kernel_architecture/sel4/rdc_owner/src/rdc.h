@@ -58,7 +58,9 @@ extern const uint8_t rdc_port_region[RDC_PORTS];
 #define RDC_CPU_DOMAIN 0u
 #define RDC_M7_DOMAIN  1u
 
-/* The bus masters that may be put into a device domain: the 2 that were tried. */
+/* The bus masters that may be put into a device domain: the 2 that the RDC was
+ * seen to keep out of DRAM, when set by hand from U-Boot. Only USDHC2 has run
+ * under this owner; USDHC3 has to be tried with it before anyone relies on that. */
 #define RDC_MASTER_CPU    0u
 #define RDC_MASTER_M7     1u
 #define RDC_MASTER_USDHC2 16u
