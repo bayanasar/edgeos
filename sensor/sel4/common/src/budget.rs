@@ -15,8 +15,9 @@
 //!
 //! **The costs are measured on the board,** with the processor at 1.2 GHz, by
 //! `../../meter`: of what a call costs the client the least, rounded down, of
-//! what one costs the server the most, rounded up. The time is the kernel's: a
-//! system call's entry ends what is charged to the domain that makes it.
+//! what a flood of them costs the server on average, rounded up. A single call
+//! can cost the server more. The time is the kernel's: a system call's entry ends
+//! what is charged to the domain that makes it.
 //!
 //! A server that finds nothing of its own in the caches takes about 20 us for a
 //! call instead of 2. The call after it is as fast as any, so that is counted

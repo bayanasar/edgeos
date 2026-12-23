@@ -171,7 +171,8 @@ fails if a system file breaks it:
 
 The costs were measured on the board at 1.2 GHz (see "What calls cost")
 and are constants in `budget.rs`: of what a call costs a client the least,
-rounded down, of what it costs a server the most, rounded up. Three things in
+rounded down, of what a flood of them costs a server on average, rounded up. A
+single call can cost a server more (the last column there). Three things in
 the table are not plain sums of calls:
 
 - A call to a server that finds its code and data in no cache takes about 20 us
