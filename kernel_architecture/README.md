@@ -8,6 +8,9 @@ seL4 tooling, in `sel4/`:
 - a [zero-copy buffer handoff](sel4/zero_copy/README.md): a buffer manager
   lends frames to clients and revokes them, with the cost per handoff
   counted by the kernel and revocation on a deadline;
+- an [owner for the i.MX 8M Plus's RDC](sel4/rdc_owner/README.md), the chip's
+  region filter: it keeps an untrusted driver's device inside its buffers, on
+  a chip without an IOMMU;
 - [`qemu-capture`](sel4/qemu-capture/README.md), which runs those tests in
   QEMU, keeps their output and decides their verdicts;
 - device-tree overlays for boards in `sel4/boards/`.

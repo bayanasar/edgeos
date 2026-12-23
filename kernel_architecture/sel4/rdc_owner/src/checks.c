@@ -228,7 +228,7 @@ static void others_memory(void)
  * The other ports: a refusal has to be on record at the region that was closed
  * for that port, and nowhere else. If on-chip RAM is open these are too, and
  * zeros in them would only stop the board, so they are not tried then. The
- * QSPI port is left out, since the board's boot flash is behind it.
+ * QSPI port is left out, since a flash chip is behind it.
  */
 static void other_ports(void)
 {
