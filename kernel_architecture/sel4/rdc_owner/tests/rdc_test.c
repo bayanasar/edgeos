@@ -4,9 +4,10 @@
  *
  * The model knows only what was seen on the chip: the lowest-numbered enabled
  * region that covers an address decides, memory in no region is open, DRAM
- * addresses are halved, the low 11 bits of a bound read as 0 for DRAM and the
- * low 12 for another port, and the audio block's registers must not be touched.
- * Writing 1 to a violation record's "denied" bit clears it.
+ * addresses are halved, the low 11 bits of a bound read as 0, and the audio
+ * block's registers must not be touched. Writing 1 to a violation record's
+ * "denied" bit clears it. The QSPI port's bounds lose 12 bits; the model takes
+ * that for every port but DRAM, which is the stricter guess.
  */
 #include <stdio.h>
 #include <stdlib.h>
