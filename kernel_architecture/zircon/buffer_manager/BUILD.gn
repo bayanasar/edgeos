@@ -38,6 +38,7 @@ if (is_fuchsia) {
     sources = [
       "client/src/main.rs",
       "client/src/probe.rs",
+      "client/src/race.rs",
       "client/src/stall.rs",
     ]
     _static = [
@@ -74,6 +75,7 @@ if (is_fuchsia) {
       "cases/src/cases.rs",
       "cases/src/clients.rs",
       "cases/src/dma.rs",
+      "cases/src/failed_map.rs",
       "cases/src/main.rs",
       "cases/src/report.rs",
       "cases/src/rig.rs",

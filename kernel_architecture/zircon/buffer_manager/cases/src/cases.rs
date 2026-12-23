@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The 10 cases, and 4 checks of what the manager promises beside them.
+//! The 10 cases, and 5 checks of what the manager promises beside them.
 //!
 //! Three processes: this one, which holds the manager; an attacker, which has the buffer first; and
 //! a next owner. Every case says what must hold, and most have a control: the same attack on a
@@ -70,6 +70,10 @@ pub fn run(env: &Env, report: &mut Report) -> Outcome {
         report.start("deadline", construction.name());
         deadline(env, report, construction)?;
     }
+    report.start("failed-map", "mapped-race");
+    crate::failed_map::race(env, report)?;
+    report.start("failed-map", "mapped");
+    crate::failed_map::stand_in(env, report)?;
     report.start("no-pager", "mapped");
     no_pager(env, report)?;
     #[cfg(target_arch = "x86_64")]

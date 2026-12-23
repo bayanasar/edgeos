@@ -2,6 +2,8 @@
 //! What the test's manager and its clients say to each other, and the patterns they fill buffers
 //! with. A command and its answer are both one operation and 6 numbers, with handles as needed.
 
+use std::sync::atomic::AtomicU64;
+
 pub const ARGS: usize = 6;
 pub type Args = [u64; ARGS];
 
@@ -41,6 +43,9 @@ pub enum Op {
     /// → (calls or rounds that succeeded, that failed, page faults, foreign words read) Stops those
     /// threads.
     Stop,
+    /// (length) + a VMO that starts with a [`Race`] → (status) Starts threads that clear the range at
+    /// `Race::address` all the time, and one that destroys the region there when it is told to.
+    StartRace,
     /// (address, length, through) → (status) Tries to make a mapping writable. `through` is 0 for
     /// the root region, 1 for the region offered to the manager, 2 for one that came with this.
     MakeWritable,
@@ -62,7 +67,7 @@ pub enum Op {
 }
 
 impl Op {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 21] = [
         Self::Offer,
         Self::Fill,
         Self::Check,
@@ -75,6 +80,7 @@ impl Op {
         Self::StartZeroing,
         Self::StartUsing,
         Self::Stop,
+        Self::StartRace,
         Self::MakeWritable,
         Self::Place,
         Self::Unmap,
@@ -88,6 +94,19 @@ impl Op {
     fn from_number(number: u64) -> Option<Self> {
         Self::ALL.into_iter().find(|op| *op as u64 == number)
     }
+}
+
+/// What the test and the threads of `Op::StartRace` tell each other, faster than by message.
+#[repr(C)]
+pub struct Race {
+    /// Where the next mapping will be, which is where the region is.
+    pub address: AtomicU64,
+    /// How long after the start of a round the region goes, in ticks.
+    pub delay: AtomicU64,
+    /// The round that has started.
+    pub started: AtomicU64,
+    /// The last round whose region is gone.
+    pub ended: AtomicU64,
 }
 
 pub const MESSAGE_LEN: usize = 8 * (1 + ARGS);

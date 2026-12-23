@@ -28,6 +28,7 @@ CASES = [
         ("9", ("move-zeros", "move-faults")),
         ("10", ("device",)),
         ("deadline", ("move-zeros", "move-faults", "mapped")),
+        ("failed-map", ("mapped", "mapped-race")),
         ("no-pager", ("mapped",)),
         ("dma", ("device",)),
     ]
@@ -53,7 +54,7 @@ def main():
     known = sorted({key for boot in boots for key in boot})
     held = True
     print(f"{len(boots)} boots")
-    print(f"{'case':9}{'construction':18}{'held':>7}  {'checks':>7}  {'controls':>9}")
+    print(f"{'case':11}{'construction':18}{'held':>7}  {'checks':>7}  {'controls':>9}")
     for case, construction in CASES:
         keys = [key for key in known if key[:2] == (case, construction)]
         by_role = collections.Counter(key[2] for key in keys)
@@ -67,7 +68,7 @@ def main():
         note = f"  differs from the design in {differs}" if differs else ""
         held &= good == len(boots)
         print(
-            f"{case:9}{construction:18}{good:4}/{len(boots)}  {by_role['expect']:7}"
+            f"{case:11}{construction:18}{good:4}/{len(boots)}  {by_role['expect']:7}"
             f"  {by_role['control']:9}{note}"
         )
     if "--checks" in sys.argv:

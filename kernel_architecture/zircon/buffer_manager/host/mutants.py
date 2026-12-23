@@ -49,12 +49,17 @@ MUTANTS = {
     ),
     "keep-the-slice": (
         "lib.rs",
-        "        buffer.state = State::Granted { to, deadline };\n"
-        "        Ok(Grant { address, len: buffer.len })",
-        "        std::mem::forget(slice);\n"
-        "        buffer.state = State::Granted { to, deadline };\n"
-        "        Ok(Grant { address, len: buffer.len })",
+        "drop(slice);",
+        "std::mem::forget(slice);",
         {"1", "2", "3"},
+    ),
+    "failed-map-is-the-return": (
+        "lib.rs",
+        "                self.take_back(id)?;\n"
+        "                Err(Error::Unmappable(status))",
+        "                self.buffers[id.0].state = State::Idle;\n"
+        "                Err(Error::Unmappable(status))",
+        {"failed-map"},
     ),
     "writable-slice": (
         "lib.rs",

@@ -4,6 +4,7 @@
 //! except where a case is about what happens then.
 
 mod probe;
+mod race;
 mod stall;
 
 use fuchsia_runtime::{HandleInfo, HandleType, process_self, take_startup_handle, vmar_root_self};
@@ -237,6 +238,11 @@ impl Client {
             Op::Stop => {
                 let (done, failed) = self.background.stop();
                 answer([done, failed, probe::faults(), FOREIGN_WORDS.swap(0, SeqCst)])
+            }
+            Op::StartRace => {
+                let shared = handles.pop().map(Vmo::from).ok_or(Status::INVALID_ARGS);
+                let len = args[0] as usize;
+                answer([raw(shared.and_then(|vmo| race::start(&mut self.background, &vmo, len)))])
             }
             Op::MakeWritable => {
                 let flags = VmarFlags::PERM_READ | VmarFlags::PERM_WRITE;
