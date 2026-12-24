@@ -11,18 +11,18 @@ use core::time::Duration;
 
 use patterns::{WAYS, Way, count, current};
 use pd_common::{
-    BMP280_ADDR, BMP280_ID, CounterClock, DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER,
+    BMP280_ADDR, BMP280_ID, CounterClock, DRIVER_TO_FRAMER, DRIVER_TO_I2C, DRIVER_TO_TIMER,
     OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, PCF8591_ADDR, Timeout, TimerClient, wait_input,
 };
 use sel4_microkit::{Channel, MessageInfo, Never, protection_domain, with_msg_regs_mut};
 use sensor_core::bus::Clock;
 use sensor_core::sample::{self, Kind, Sample, Unit};
-use sensor_matrix::{MATRIX_FETCH, MATRIX_PUSH};
+use sensor_framer::{FRAMER_FETCH, FRAMER_PUSH};
 use sensor_wire::{
     I2C_COLLECT, I2C_SUBMIT, REQUEST_WORDS, SAMPLE_WORDS, request_to_words, sample_to_words,
 };
 
-/// Its channel to the matrix's domain as the consumer.
+/// Its channel to the framer's domain as the consumer.
 const FETCH: Channel = Channel::new(3);
 /// The most words the kernel copies.
 const LONGEST: usize = 120;
@@ -129,13 +129,13 @@ fn init() -> Never {
                 sample.timestamp = clock.now().as_nanos();
                 sample.seq += 1;
                 call(
-                    DRIVER_TO_MATRIX,
-                    MATRIX_PUSH,
+                    DRIVER_TO_FRAMER,
+                    FRAMER_PUSH,
                     &sample_to_words(&sample)[..SAMPLE_WORDS],
                 );
             }
-            Way::MatrixLongest => call(DRIVER_TO_MATRIX, MATRIX_PUSH, &longest),
-            Way::Fetch => call(FETCH, MATRIX_FETCH, &[]),
+            Way::FramerLongest => call(DRIVER_TO_FRAMER, FRAMER_PUSH, &longest),
+            Way::Fetch => call(FETCH, FRAMER_FETCH, &[]),
             Way::Collect => call(DRIVER_TO_I2C, I2C_COLLECT, &[]),
             Way::I2cLongest => call(DRIVER_TO_I2C, I2C_SUBMIT, &longest),
             Way::Expired => {

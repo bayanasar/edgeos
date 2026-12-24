@@ -1,7 +1,7 @@
 [package]
 name = "pd-tmu"
 version = "0.1.0"
-description = "The chip's own thermal sensor: holds its register page, a client of the timer and matrix domains that serves no one"
+description = "The chip's own thermal sensor: holds its register page, a client of the timer and framer domains that serves no one"
 edition.workspace = true
 license.workspace = true
 

@@ -1,7 +1,7 @@
 [package]
 name = "pd-consumer"
 version = "0.1.0"
-description = "Fetches the matrix's frames and reports what was in them"
+description = "Fetches the framer's frames and reports what was in them"
 edition.workspace = true
 license.workspace = true
 
@@ -15,4 +15,4 @@ bench = false
 pd-common.workspace = true
 sel4-microkit.workspace = true
 sensor-core.workspace = true
-sensor-matrix.workspace = true
+sensor-framer.workspace = true

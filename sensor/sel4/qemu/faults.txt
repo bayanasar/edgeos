@@ -1,9 +1,9 @@
-# The images of build.sh faults: matrix.system with one domain that goes wrong,
-# or several, with three words for each.
+# The images of build.sh faults: three-sensors.system with one domain that goes
+# wrong, or several, with three words for each.
 # The fault is one of common/src/fault.rs, and begins at the event given: a
 # driver's sample, a transfer that a driver submits (leave), a wait for a byte
 # on the bus or a time the driver clears its flag (i2c_imx), a frame closed
-# (matrix) or fetched (consumer), a call (timer). The liar is a program of its
+# (framer) or fetched (consumer), a call (timer). The liar is a program of its
 # own in the driver's place.
 #
 # image            domain   fault  event
@@ -28,8 +28,8 @@ i2c-stuck          i2c-imx  stuck  1000
 i2c-line           i2c-imx  line   400
 timer-stops        timer    stop   1000
 timer-spins        timer    spin   1000
-matrix-stops       matrix   stop   10
-matrix-spins       matrix   spin   10
+framer-stops       framer   stop   10
+framer-spins       framer   spin   10
 consumer-stops     consumer stop   10
 consumer-spins     consumer spin   10
 consumer-floods    consumer flood  10

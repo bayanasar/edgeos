@@ -20,9 +20,9 @@
 //! No value is interpolated or altered, and none is judged: what a sample is
 //! good for at its age is for the consumer to say.
 //!
-//! [`Matrix`] holds no clock and signals no one. Its server passes the time in
-//! with each event, tells the consumer when [`Matrix::take_closed`] says that
-//! a frame has closed, and wakes itself for [`Matrix::next_time`].
+//! [`Framer`] holds no clock and signals no one. Its server passes the time in
+//! with each event, tells the consumer when [`Framer::take_closed`] says that
+//! a frame has closed, and wakes itself for [`Framer::next_time`].
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -50,14 +50,14 @@ pub const MESSAGE_WORDS: usize = 64;
 
 /// Label of a driver's message with one sample. The reply's label is 0 once it
 /// is in the driver's slot, or a [`Refusal`].
-pub const MATRIX_PUSH: u64 = 1;
+pub const FRAMER_PUSH: u64 = 1;
 /// Label of the consumer's empty request for the newest frame. The reply's
-/// label is 0, with the frame in its words, or [`MATRIX_NONE`].
-pub const MATRIX_FETCH: u64 = 2;
+/// label is 0, with the frame in its words, or [`FRAMER_NONE`].
+pub const FRAMER_FETCH: u64 = 2;
 /// Reply label: no frame has closed yet.
-pub const MATRIX_NONE: u64 = 0x12;
+pub const FRAMER_NONE: u64 = 0x12;
 /// Reply label: the server knows no such request.
-pub const MATRIX_UNKNOWN: u64 = 0xffff;
+pub const FRAMER_UNKNOWN: u64 = 0xffff;
 
 /// The last multiple of [`PERIOD`] that is not after `now`, and its number.
 fn frame_time(now: Instant) -> (Instant, i64) {
@@ -319,7 +319,7 @@ struct Kept {
 }
 
 /// The slots of `N` drivers and the newest frame.
-pub struct Matrix<const N: usize> {
+pub struct Framer<const N: usize> {
     expected: [Expected; N],
     kept: [Kept; N],
     /// The time of the next frame.
@@ -329,10 +329,10 @@ pub struct Matrix<const N: usize> {
     closed: bool,
 }
 
-impl<const N: usize> Matrix<N> {
+impl<const N: usize> Framer<N> {
     /// The first frame is the next one after `now`.
     pub fn new(expected: [Expected; N], now: Instant) -> Self {
-        Matrix {
+        Framer {
             expected,
             kept: [Kept {
                 last: None,
@@ -394,15 +394,15 @@ impl<const N: usize> Matrix<N> {
     ) -> Reply {
         self.tick(now);
         let (label, words) = match (caller, label, message.len()) {
-            (Caller::Driver(slot), MATRIX_PUSH, _) => match self.push(slot, message, now) {
+            (Caller::Driver(slot), FRAMER_PUSH, _) => match self.push(slot, message, now) {
                 Ok(()) => (0, 0),
                 Err(refusal) => (refusal as u64, 0),
             },
-            (Caller::Consumer, MATRIX_FETCH, 0) => match &self.frame {
+            (Caller::Consumer, FRAMER_FETCH, 0) => match &self.frame {
                 Some(frame) => (0, frame.to_words(reply)),
-                None => (MATRIX_NONE, 0),
+                None => (FRAMER_NONE, 0),
             },
-            _ => (MATRIX_UNKNOWN, 0),
+            _ => (FRAMER_UNKNOWN, 0),
         };
         Reply { label, words }
     }

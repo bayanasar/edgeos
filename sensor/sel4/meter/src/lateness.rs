@@ -7,12 +7,12 @@
 #![no_std]
 #![no_main]
 
-use pd_common::{CONSUMER_TO_MATRIX, CounterClock, SLOT_NAMES, SLOTS, wait_input};
+use pd_common::{CONSUMER_TO_FRAMER, CounterClock, SLOT_NAMES, SLOTS, wait_input};
 use sel4_microkit::{
     MessageInfo, Never, debug_print, debug_println, protection_domain, with_msg_regs,
 };
 use sensor_core::bus::Clock;
-use sensor_matrix::{Frame, MATRIX_FETCH, Slot};
+use sensor_framer::{FRAMER_FETCH, Frame, Slot};
 
 const FRAMES: usize = 1000;
 
@@ -25,7 +25,7 @@ fn init() -> Never {
     let (mut last, mut gaps, mut n) = (None, 0, 0);
     while n < FRAMES {
         wait_input();
-        let reply = CONSUMER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_FETCH, 0));
+        let reply = CONSUMER_TO_FRAMER.pp_call(MessageInfo::new(FRAMER_FETCH, 0));
         let now = clock.now();
         if reply.label() != 0 {
             continue;

@@ -1,12 +1,12 @@
 [package]
-name = "pd-matrix"
+name = "pd-framer"
 version = "0.1.0"
-description = "The sensor matrix in a domain of its own: drivers push samples, a consumer fetches frames"
+description = "The framer in a domain of its own: drivers push samples, a consumer fetches frames"
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "matrix"
+name = "framer"
 path = "src/main.rs"
 test = false
 bench = false
@@ -15,4 +15,4 @@ bench = false
 pd-common.workspace = true
 sel4-microkit.workspace = true
 sensor-core.workspace = true
-sensor-matrix.workspace = true
+sensor-framer.workspace = true

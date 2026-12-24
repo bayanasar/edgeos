@@ -8,10 +8,10 @@ use core::time::Duration;
 
 use sel4_microkit::{MessageInfo, with_msg_regs_mut};
 use sensor_core::bus::Clock;
-use sensor_matrix::MATRIX_PUSH;
+use sensor_framer::FRAMER_PUSH;
 use sensor_wire::{I2C_COLLECT, I2C_SUBMIT, REQUEST_WORDS, SAMPLE_WORDS, request_to_words};
 
-use crate::{DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER, TimerClient, wait_input};
+use crate::{DRIVER_TO_FRAMER, DRIVER_TO_I2C, DRIVER_TO_TIMER, TimerClient, wait_input};
 
 /// What a domain does wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,7 +66,7 @@ pub fn flood(clock: &impl Clock, bus: bool) {
         }
         // The registers still hold the driver's last sample, so this is refused
         // for its sequence number.
-        DRIVER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_PUSH, SAMPLE_WORDS));
+        DRIVER_TO_FRAMER.pp_call(MessageInfo::new(FRAMER_PUSH, SAMPLE_WORDS));
         // Ahead by so little that the timer keeps interrupting.
         if let Some(t) = clock.now().checked_add(Duration::from_micros(5)) {
             TimerClient::new(DRIVER_TO_TIMER).set(t);

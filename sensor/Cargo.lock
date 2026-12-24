@@ -59,6 +59,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensor-framer"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+ "sensor-wire",
+]
+
+[[package]]
 name = "sensor-hcsr04"
 version = "0.1.0"
 dependencies = [
@@ -110,14 +118,6 @@ dependencies = [
  "sensor-hcsr04",
  "sensor-mpu6050",
  "sensor-pcf8591",
-]
-
-[[package]]
-name = "sensor-matrix"
-version = "0.1.0"
-dependencies = [
- "sensor-core",
- "sensor-wire",
 ]
 
 [[package]]

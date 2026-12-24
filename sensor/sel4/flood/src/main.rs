@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! For QEMU only (`qemu.sh`): a client that misuses all three servers as hard
 //! as it can. `build.sh` packs it in the PCF8591 driver's place in
-//! `matrix.system`, so it has that driver's channels, priority and budget, and
+//! `three-sensors.system`, so it has that driver's channels, priority and budget, and
 //! what holds it back is what would hold back the driver.
 //!
 //! It always has a transfer waiting or on the bus. With no PCF8591 there each
@@ -17,7 +17,7 @@
 use core::time::Duration;
 
 use pd_common::{
-    BMP280_ADDR, BMP280_ID, CounterClock, DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER,
+    BMP280_ADDR, BMP280_ID, CounterClock, DRIVER_TO_FRAMER, DRIVER_TO_I2C, DRIVER_TO_TIMER,
     ERR_REQUEST, I2cCounts, OP_I2C_COUNTS, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, PCF8591_ADDR,
     TIMEOUT_PASSED,
 };
@@ -26,7 +26,7 @@ use sel4_microkit::{
 };
 use sensor_core::bus::{BusError, Clock, Instant};
 use sensor_core::sample::Sample;
-use sensor_matrix::{MATRIX_FETCH, MATRIX_PUSH, MATRIX_UNKNOWN, Refusal};
+use sensor_framer::{FRAMER_FETCH, FRAMER_PUSH, FRAMER_UNKNOWN, Refusal};
 use sensor_wire::{
     I2C_BUSY, I2C_COLLECT, I2C_PENDING, I2C_SUBMIT, I2C_UNKNOWN, REQUEST_WORDS, SAMPLE_WORDS,
     request_to_words, sample_to_words,
@@ -71,7 +71,7 @@ impl Flood {
     fn round(&mut self, clock: &CounterClock) {
         const I2C: Channel = DRIVER_TO_I2C;
         const TIMER: Channel = DRIVER_TO_TIMER;
-        const MATRIX: Channel = DRIVER_TO_MATRIX;
+        const FRAMER: Channel = DRIVER_TO_FRAMER;
         let forever = Instant::from_nanos(i64::MAX);
 
         // The register that the BMP280 driver reads its pressure from; QEMU's
@@ -110,10 +110,10 @@ impl Flood {
         });
         let sensor = Refusal::Sensor as u64;
         let length = Refusal::Length as u64;
-        self.expect(MATRIX, MATRIX_PUSH, &sample, SAMPLE_WORDS, sensor);
-        self.expect(MATRIX, MATRIX_PUSH, &sample, LONGEST, length);
-        self.expect(MATRIX, MATRIX_FETCH, &[], 0, MATRIX_UNKNOWN);
-        self.expect(MATRIX, NONSENSE, &[], 0, MATRIX_UNKNOWN);
+        self.expect(FRAMER, FRAMER_PUSH, &sample, SAMPLE_WORDS, sensor);
+        self.expect(FRAMER, FRAMER_PUSH, &sample, LONGEST, length);
+        self.expect(FRAMER, FRAMER_FETCH, &[], 0, FRAMER_UNKNOWN);
+        self.expect(FRAMER, NONSENSE, &[], 0, FRAMER_UNKNOWN);
 
         self.expect(TIMER, OP_TIMEOUT_SET, &[0], 1, TIMEOUT_PASSED);
         self.expect(TIMER, OP_TIMEOUT_SET, &[], 0, ERR_REQUEST);

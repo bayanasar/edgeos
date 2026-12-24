@@ -13,7 +13,7 @@
 pub enum Server {
     Timer = 0,
     I2c = 1,
-    Matrix = 2,
+    Framer = 2,
 }
 
 #[cfg(not(feature = "meter"))]
@@ -32,7 +32,7 @@ mod stamps {
     use super::Server;
     use crate::CounterClock;
 
-    pub const SERVERS: [Server; 3] = [Server::Timer, Server::I2c, Server::Matrix];
+    pub const SERVERS: [Server; 3] = [Server::Timer, Server::I2c, Server::Framer];
 
     fn word(server: Server) -> &'static AtomicU64 {
         let page = memory_region_symbol!(stamps: *mut AtomicU64);

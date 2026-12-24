@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!--
   two-sensors.system with a third sensor, the chip's own: tmu maps the page of
-  the thermal unit, reads it, and pushes to matrix. It is on no bus, so it goes
+  the thermal unit, reads it, and pushes to framer. It is on no bus, so it goes
   on when I2C4 does not. It is in a system file of its own because it needs
   more of the boot loader: the unit must be clocked, or the first access is
   presumed to hang the chip, and its calibration loaded from the fuses. What
@@ -25,8 +25,8 @@
         <irq irq="70" id="1" />
     </protection_domain>
 
-    <protection_domain name="matrix" priority="252" budget="110" period="1000">
-        <program_image path="matrix.elf" />
+    <protection_domain name="framer" priority="252" budget="110" period="1000">
+        <program_image path="framer.elf" />
     </protection_domain>
 
     <protection_domain name="bmp280" priority="200" budget="40" period="1000">
@@ -52,7 +52,7 @@
     </channel>
 
     <channel>
-        <end pd="matrix" id="3" pp="true" notify="false" />
+        <end pd="framer" id="3" pp="true" notify="false" />
         <end pd="timer" id="4" />
     </channel>
 
@@ -63,7 +63,7 @@
 
     <channel>
         <end pd="bmp280" id="1" pp="true" notify="false" />
-        <end pd="matrix" id="0" notify="false" />
+        <end pd="framer" id="0" notify="false" />
     </channel>
 
     <channel>
@@ -78,7 +78,7 @@
 
     <channel>
         <end pd="pcf8591" id="1" pp="true" notify="false" />
-        <end pd="matrix" id="1" notify="false" />
+        <end pd="framer" id="1" notify="false" />
     </channel>
 
     <channel>
@@ -88,7 +88,7 @@
 
     <channel>
         <end pd="tmu" id="1" pp="true" notify="false" />
-        <end pd="matrix" id="2" notify="false" />
+        <end pd="framer" id="2" notify="false" />
     </channel>
 
     <channel>
@@ -98,7 +98,7 @@
 
     <channel>
         <end pd="consumer" id="0" pp="true" notify="false" />
-        <end pd="matrix" id="4" />
+        <end pd="framer" id="4" />
     </channel>
 
     <channel>

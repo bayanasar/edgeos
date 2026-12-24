@@ -23,7 +23,7 @@ use core::time::Duration;
 
 use pd_common::meter::{Server, last, ticks};
 use pd_common::{
-    BMP280_ADDR, BMP280_ID, CounterClock, DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER,
+    BMP280_ADDR, BMP280_ID, CounterClock, DRIVER_TO_FRAMER, DRIVER_TO_I2C, DRIVER_TO_TIMER,
     OP_I2C_COUNTS, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, PCF8591_ADDR, wait_input,
 };
 use sel4_microkit::{
@@ -32,12 +32,12 @@ use sel4_microkit::{
 };
 use sensor_core::bus::{Clock, Instant};
 use sensor_core::sample::{self, Kind, Sample, Unit};
-use sensor_matrix::{MATRIX_FETCH, MATRIX_PUSH, PERIOD};
+use sensor_framer::{FRAMER_FETCH, FRAMER_PUSH, PERIOD};
 use sensor_wire::{
     I2C_COLLECT, I2C_SUBMIT, REQUEST_WORDS, SAMPLE_WORDS, request_to_words, sample_to_words,
 };
 
-/// Its channel to the matrix's domain as the consumer.
+/// Its channel to the framer's domain as the consumer.
 const FETCH: Channel = Channel::new(3);
 /// The most words the kernel copies.
 const LONGEST: usize = 120;
@@ -156,7 +156,7 @@ const NOBODY: Channel = Channel::new(4);
 /// What this domain, as the BMP280 driver, calls each server on.
 const TIMER: (Channel, Server) = (DRIVER_TO_TIMER, Server::Timer);
 const I2C: (Channel, Server) = (DRIVER_TO_I2C, Server::I2c);
-const MATRIX: (Channel, Server) = (DRIVER_TO_MATRIX, Server::Matrix);
+const FRAMER: (Channel, Server) = (DRIVER_TO_FRAMER, Server::Framer);
 
 const fn call((to, server): (Channel, Server), label: u64, count: usize) -> Call {
     Call {
@@ -322,7 +322,7 @@ impl Meter {
         self.print("timer-interrupt", cold, &["server", "rest"]);
     }
 
-    /// A frame that closes: the timer's interrupt, then the matrix's domain,
+    /// A frame that closes: the timer's interrupt, then the framer's domain,
     /// with a call to the timer's in between.
     fn frame(&mut self, cold: bool) {
         for _ in 0..60 {
@@ -334,12 +334,12 @@ impl Meter {
             }
             while self.clock.now().as_nanos() < next - 100_000 {}
             let end = ticks() + self.ticks_of(500_000);
-            if let Some(gap) = self.gap(Server::Matrix, end, cold) {
+            if let Some(gap) = self.gap(Server::Framer, end, cold) {
                 self.series[0].add(gap.done - gap.from);
                 self.series[1].add(gap.to - gap.done);
             }
         }
-        self.print("frame-closes", cold, &["timer+matrix", "rest"]);
+        self.print("frame-closes", cold, &["timer+framer", "rest"]);
     }
 
     /// A transfer of `bytes` bytes on the bus, the addresses included: the submit up
@@ -388,7 +388,7 @@ impl Meter {
             }
             self.series[3].add(sum);
             self.series[4].add(ticks() - a);
-            // Signals of the timer or the matrix may be left from before.
+            // Signals of the timer or the framer may be left from before.
             while wait_input() & (1 << to.index()) == 0 {}
             to.pp_call(MessageInfo::new(I2C_COLLECT, 0));
         }
@@ -532,38 +532,38 @@ fn init() -> Never {
         fill(&sample_to_words(&sample));
     };
     m.call(
-        "matrix-push",
-        call(MATRIX, MATRIX_PUSH, SAMPLE_WORDS),
+        "framer-push",
+        call(FRAMER, FRAMER_PUSH, SAMPLE_WORDS),
         &mut good,
     );
     good(&m.clock);
     m.call(
-        "matrix-push-again",
-        call(MATRIX, MATRIX_PUSH, SAMPLE_WORDS),
+        "framer-push-again",
+        call(FRAMER, FRAMER_PUSH, SAMPLE_WORDS),
         |_| (),
     );
-    m.call("matrix-longest", call(MATRIX, MATRIX_PUSH, LONGEST), |_| ());
+    m.call("framer-longest", call(FRAMER, FRAMER_PUSH, LONGEST), |_| ());
     m.call(
-        "matrix-fetch",
-        call((FETCH, Server::Matrix), MATRIX_FETCH, 0),
+        "framer-fetch",
+        call((FETCH, Server::Framer), FRAMER_FETCH, 0),
         |_| (),
     );
-    m.flood("matrix-flood-push", Server::Matrix, |clock| {
+    m.flood("framer-flood-push", Server::Framer, |clock| {
         good(clock);
-        DRIVER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_PUSH, SAMPLE_WORDS));
+        DRIVER_TO_FRAMER.pp_call(MessageInfo::new(FRAMER_PUSH, SAMPLE_WORDS));
     });
-    m.flood("matrix-flood-again", Server::Matrix, |_| {
-        DRIVER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_PUSH, SAMPLE_WORDS));
+    m.flood("framer-flood-again", Server::Framer, |_| {
+        DRIVER_TO_FRAMER.pp_call(MessageInfo::new(FRAMER_PUSH, SAMPLE_WORDS));
     });
-    m.flood("matrix-flood-longest", Server::Matrix, |_| {
-        DRIVER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_PUSH, LONGEST));
+    m.flood("framer-flood-longest", Server::Framer, |_| {
+        DRIVER_TO_FRAMER.pp_call(MessageInfo::new(FRAMER_PUSH, LONGEST));
     });
-    m.flood("matrix-flood-fetch", Server::Matrix, |_| {
-        FETCH.pp_call(MessageInfo::new(MATRIX_FETCH, 0));
+    m.flood("framer-flood-fetch", Server::Framer, |_| {
+        FETCH.pp_call(MessageInfo::new(FRAMER_FETCH, 0));
     });
     m.after_cold(
-        "matrix-push",
-        call(MATRIX, MATRIX_PUSH, SAMPLE_WORDS),
+        "framer-push",
+        call(FRAMER, FRAMER_PUSH, SAMPLE_WORDS),
         &mut good,
     );
     m.frame(false);

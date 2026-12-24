@@ -33,5 +33,5 @@ bench = false
 pd-common = { workspace = true, features = ["meter"] }
 sel4-microkit.workspace = true
 sensor-core.workspace = true
-sensor-matrix.workspace = true
+sensor-framer.workspace = true
 sensor-wire.workspace = true

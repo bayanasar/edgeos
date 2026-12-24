@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: BSD-3-Clause -->
 <!--
   rsb3720.system with a second client of the bus: pcf8591, which drives a
-  PCF8591 on the same I2C4 and pushes its samples to matrix as bmp280 does.
+  PCF8591 on the same I2C4 and pushes its samples to framer as bmp280 does.
   What is said there about the servers, their tables, the priorities and the
   budgets holds here too.
 -->
@@ -22,8 +22,8 @@
         <irq irq="70" id="1" />
     </protection_domain>
 
-    <protection_domain name="matrix" priority="252" budget="110" period="1000">
-        <program_image path="matrix.elf" />
+    <protection_domain name="framer" priority="252" budget="110" period="1000">
+        <program_image path="framer.elf" />
     </protection_domain>
 
     <protection_domain name="bmp280" priority="200" budget="40" period="1000">
@@ -44,7 +44,7 @@
     </channel>
 
     <channel>
-        <end pd="matrix" id="3" pp="true" notify="false" />
+        <end pd="framer" id="3" pp="true" notify="false" />
         <end pd="timer" id="4" />
     </channel>
 
@@ -55,7 +55,7 @@
 
     <channel>
         <end pd="bmp280" id="1" pp="true" notify="false" />
-        <end pd="matrix" id="0" notify="false" />
+        <end pd="framer" id="0" notify="false" />
     </channel>
 
     <channel>
@@ -70,7 +70,7 @@
 
     <channel>
         <end pd="pcf8591" id="1" pp="true" notify="false" />
-        <end pd="matrix" id="1" notify="false" />
+        <end pd="framer" id="1" notify="false" />
     </channel>
 
     <channel>
@@ -80,7 +80,7 @@
 
     <channel>
         <end pd="consumer" id="0" pp="true" notify="false" />
-        <end pd="matrix" id="4" />
+        <end pd="framer" id="4" />
     </channel>
 
     <channel>

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! For QEMU only (`qemu.sh WORK faults`): a driver that lies to the matrix's
+//! For QEMU only (`qemu.sh WORK faults`): a driver that lies to the framer's
 //! domain. `build.sh` packs it in the PCF8591 driver's place in
-//! `matrix.system`. For each frame it pushes one sample: a good one, then one
+//! `three-sensors.system`. For each frame it pushes one sample: a good one, then one
 //! wrong in each way that can be told from the sample alone, and so on in a
 //! circle. It checks each answer and prints once how many were not as they
 //! should be.
@@ -10,12 +10,12 @@
 #![no_main]
 
 use pd_common::{
-    BMP280_ID, DRIVER_TO_MATRIX, DRIVER_TO_TIMER, PCF8591_ID, TimerClient, TimerClock,
+    BMP280_ID, DRIVER_TO_FRAMER, DRIVER_TO_TIMER, PCF8591_ID, TimerClient, TimerClock,
 };
 use sel4_microkit::{MessageInfo, Never, debug_println, protection_domain, with_msg_regs_mut};
 use sensor_core::bus::Clock;
 use sensor_core::sample::{Channel, Kind, MAX_CHANNELS, Sample, Unit};
-use sensor_matrix::{MATRIX_PUSH, Refusal, next_start};
+use sensor_framer::{FRAMER_PUSH, Refusal, next_start};
 use sensor_wire::{SAMPLE_WORDS, sample_to_words};
 
 const REPORT_AFTER: u32 = 25;
@@ -119,7 +119,7 @@ fn init() -> Never {
             mrs[..SAMPLE_WORDS].copy_from_slice(&sample_to_words(&sample));
             mrs[SAMPLE_WORDS] = 0;
         });
-        let reply = DRIVER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_PUSH, count));
+        let reply = DRIVER_TO_FRAMER.pp_call(MessageInfo::new(FRAMER_PUSH, count));
         if reply.label() != right {
             wrong += 1;
         }

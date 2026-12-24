@@ -1,5 +1,5 @@
 [package]
-name = "sensor-matrix"
+name = "sensor-framer"
 version = "0.1.0"
 description = "Samples of several sensors, each from a driver that is not trusted, as one time-aligned frame per period"
 edition.workspace = true

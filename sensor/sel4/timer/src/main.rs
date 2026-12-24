@@ -27,7 +27,7 @@ use pd_common::fault::{self, Fault};
 use pd_common::meter::{self, Server};
 use pd_common::{
     CounterClock, ERR_REQUEST, OP_TIMEOUT_CANCEL, OP_TIMEOUT_SET, TIMEOUT_PASSED,
-    TIMER_FROM_BMP280, TIMER_FROM_CONSUMER, TIMER_FROM_I2C, TIMER_FROM_MATRIX, TIMER_FROM_PCF8591,
+    TIMER_FROM_BMP280, TIMER_FROM_CONSUMER, TIMER_FROM_FRAMER, TIMER_FROM_I2C, TIMER_FROM_PCF8591,
     TIMER_FROM_TMU, TIMER_IRQ, TIMER_STOPPED,
 };
 use sel4_microkit::{
@@ -47,7 +47,7 @@ const MEASURE: Duration = Duration::from_millis(16);
 /// The channels of the clients other than the I2C controller's domain, which
 /// share a compare.
 const CLIENTS: [Channel; 5] = [
-    TIMER_FROM_MATRIX,
+    TIMER_FROM_FRAMER,
     TIMER_FROM_BMP280,
     TIMER_FROM_PCF8591,
     TIMER_FROM_TMU,

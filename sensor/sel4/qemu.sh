@@ -56,8 +56,8 @@ sensor.img empty.log
 sensor.img bmp280.log bmp280
 two-sensors.img two.log bmp280 pcf8591
 two-sensors.img two-adc-missing.log bmp280
-matrix.img three-no-unit.log bmp280 pcf8591
-qemu-only/matrix.img three.log bmp280 pcf8591
+three-sensors.img three-no-unit.log bmp280 pcf8591
+qemu-only/three-sensors.img three.log bmp280 pcf8591
 qemu-only/flood.img flood.log bmp280
 '
 if [[ $suite == faults ]]; then
@@ -188,7 +188,7 @@ check_faults() {
     # A slot whose driver gave 10 samples and then no more: fresh, stale until
     # the last is 5 periods old, missing.
     ends='F\{10\}S\{4\}-\{11\} age .* us'
-    # What each driver prints once: it goes on, and matrix answers its pushes.
+    # What each driver prints once: it goes on, and framer answers its pushes.
     goes_on() { # log what driver
         check "$1" "$3: samples=4[147] refused=0 " "$2: the $3 driver goes on, and its pushes are taken"
     }
@@ -255,8 +255,8 @@ check_faults() {
         absent $name.log 'FRAMES\|I2C_WAITS\|samples=' "$name: nothing is printed any more"
     done
 
-    # Without matrix there are no frames, and the consumer notices.
-    for name in matrix-stops matrix-spins; do
+    # Without framer there are no frames, and the consumer notices.
+    for name in framer-stops framer-spins; do
         slots $name.log $name 'F\{9\}\.\{16\} age .* us' \
             'F\{9\}\.\{16\} age .* us' 'F\{9\}\.\{16\} age .* us'
         check $name.log 'FRAMES_STOPPED: none for 500 ms' "$name: the consumer says so"

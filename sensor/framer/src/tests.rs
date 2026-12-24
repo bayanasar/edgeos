@@ -52,17 +52,17 @@ fn sample(slot: usize, timestamp: i64, seq: u32) -> Sample {
     }
 }
 
-/// A matrix whose first frame is number 1.
-fn matrix() -> Matrix<3> {
-    Matrix::new(EXPECTED, at(0))
+/// A framer whose first frame is number 1.
+fn framer() -> Framer<3> {
+    Framer::new(EXPECTED, at(0))
 }
 
-fn push(m: &mut Matrix<3>, slot: usize, s: &Sample, now: i64) -> Result<(), Refusal> {
+fn push(m: &mut Framer<3>, slot: usize, s: &Sample, now: i64) -> Result<(), Refusal> {
     let mut reply = [7; MESSAGE_WORDS];
     let words = sample_to_words(s);
     let r = m.serve(
         Caller::Driver(slot),
-        MATRIX_PUSH,
+        FRAMER_PUSH,
         &words,
         at(now),
         &mut reply,
@@ -79,18 +79,18 @@ fn push(m: &mut Matrix<3>, slot: usize, s: &Sample, now: i64) -> Result<(), Refu
 }
 
 /// The frame a consumer gets at `now`, through its words.
-fn fetch(m: &mut Matrix<3>, now: i64) -> Option<Frame<3>> {
+fn fetch(m: &mut Framer<3>, now: i64) -> Option<Frame<3>> {
     let mut reply = [0; MESSAGE_WORDS];
-    let r = m.serve(Caller::Consumer, MATRIX_FETCH, &[], at(now), &mut reply);
+    let r = m.serve(Caller::Consumer, FRAMER_FETCH, &[], at(now), &mut reply);
     match r.label {
         0 => Some(Frame::from_words(&reply[..r.words]).expect("a frame")),
-        MATRIX_NONE => None,
+        FRAMER_NONE => None,
         label => panic!("label {label:#x}"),
     }
 }
 
 /// Slot 0 of the frame at `now`.
-fn slot0(m: &mut Matrix<3>, now: i64) -> Slot {
+fn slot0(m: &mut Framer<3>, now: i64) -> Slot {
     fetch(m, now).expect("a frame").slots[0]
 }
 
@@ -98,7 +98,7 @@ fn slot0(m: &mut Matrix<3>, now: i64) -> Slot {
 
 #[test]
 fn a_sample_pushed_just_before_the_frame_time_is_in_that_frame() {
-    let mut m = matrix();
+    let mut m = framer();
     let s = sample(0, P - 1, 0);
     assert_eq!(push(&mut m, 0, &s, P - 1), Ok(()));
     assert_eq!(fetch(&mut m, P - 1), None, "the frame has not closed");
@@ -113,7 +113,7 @@ fn a_sample_pushed_just_before_the_frame_time_is_in_that_frame() {
 /// fresh meaning less than a period it would be fresh in no frame at all.
 #[test]
 fn a_sample_taken_and_pushed_at_the_frame_time_is_fresh_in_the_next_frame() {
-    let mut m = matrix();
+    let mut m = framer();
     let s = sample(0, P, 0);
     assert_eq!(push(&mut m, 0, &s, P), Ok(()));
     let first = fetch(&mut m, P).unwrap();
@@ -125,7 +125,7 @@ fn a_sample_taken_and_pushed_at_the_frame_time_is_fresh_in_the_next_frame() {
 
 #[test]
 fn a_sample_taken_just_after_the_frame_time_is_in_the_next_frame() {
-    let mut m = matrix();
+    let mut m = framer();
     let s = sample(0, P + 1, 0);
     assert_eq!(push(&mut m, 0, &s, P + 1), Ok(()));
     assert_eq!(fetch(&mut m, P + 1).unwrap().slots[0], Slot::Missing);
@@ -136,7 +136,7 @@ fn a_sample_taken_just_after_the_frame_time_is_in_the_next_frame() {
 /// next.
 #[test]
 fn a_sample_that_arrives_at_the_frame_time_is_too_late_for_it() {
-    let mut m = matrix();
+    let mut m = framer();
     let s = sample(0, P - 1, 0);
     assert_eq!(push(&mut m, 0, &s, P), Ok(()));
     assert_eq!(fetch(&mut m, P).unwrap().slots[0], Slot::Missing);
@@ -150,7 +150,7 @@ fn the_frame_closes_before_the_call_that_arrives_at_its_time_is_served() {
     let (old, new) = (sample(0, P - 1, 0), sample(0, P, 1));
 
     // A push.
-    let mut m = matrix();
+    let mut m = framer();
     push(&mut m, 0, &old, P - 1).unwrap();
     assert!(!m.take_closed());
     push(&mut m, 0, &new, P).unwrap();
@@ -159,20 +159,20 @@ fn the_frame_closes_before_the_call_that_arrives_at_its_time_is_served() {
     assert_eq!(m.next_time(), at(2 * P));
 
     // A push that is refused: the refusal is the next frame's.
-    let mut m = matrix();
+    let mut m = framer();
     push(&mut m, 0, &old, P - 1).unwrap();
     push(&mut m, 0, &old, P).unwrap_err();
     assert_eq!(m.frame().unwrap().slots[0], Slot::Fresh(old));
     assert!(matches!(slot0(&mut m, 2 * P), Slot::Refused { .. }));
 
     // A fetch.
-    let mut m = matrix();
+    let mut m = framer();
     push(&mut m, 0, &old, P - 1).unwrap();
     assert_eq!(slot0(&mut m, P), Slot::Fresh(old));
     assert!(m.take_closed());
 
     // The server's own wake, and one that comes too early.
-    let mut m = matrix();
+    let mut m = framer();
     m.tick(at(P - 1));
     assert!(!m.take_closed());
     m.tick(at(P));
@@ -182,7 +182,7 @@ fn the_frame_closes_before_the_call_that_arrives_at_its_time_is_served() {
 
 #[test]
 fn several_frame_times_missed_in_a_row_close_one_frame_for_the_last() {
-    let mut m = matrix();
+    let mut m = framer();
     let s = sample(0, P - 1, 0);
     push(&mut m, 0, &s, P - 1).unwrap();
     // Nothing until half way from the time of frame 4 to that of frame 5.
@@ -206,7 +206,7 @@ fn a_sample_turns_stale_after_one_period_and_missing_after_five() {
     // Taken 1 ns into the first period, so it is 1 ns short of n periods old
     // at frame n; and exactly at the frame time, so it is a whole number old.
     for (taken, ages) in [(1, 1..=5), (P, 2..=6)] {
-        let mut m = matrix();
+        let mut m = framer();
         let s = sample(0, taken, 0);
         push(&mut m, 0, &s, taken).unwrap();
         for n in ages.clone() {
@@ -231,7 +231,7 @@ fn a_sample_turns_stale_after_one_period_and_missing_after_five() {
 
 #[test]
 fn a_newer_sample_replaces_an_older_one_in_the_same_period() {
-    let mut m = matrix();
+    let mut m = framer();
     let (a, b) = (sample(0, 10, 0), sample(0, 20, 5));
     push(&mut m, 0, &a, 15).unwrap();
     push(&mut m, 0, &b, 25).unwrap();
@@ -243,11 +243,11 @@ fn a_newer_sample_replaces_an_older_one_in_the_same_period() {
 /// The label of a push of `words` to slot 0 after the good sample 5 of epoch 1,
 /// taken at 1000 and pushed at 2000.
 fn refusal(words: &[u64]) -> Option<Refusal> {
-    let mut m = matrix();
+    let mut m = framer();
     push(&mut m, 0, &sample(0, 1000, 5), 1500).unwrap();
     let r = m.serve(
         Caller::Driver(0),
-        MATRIX_PUSH,
+        FRAMER_PUSH,
         words,
         at(2000),
         &mut [0; MESSAGE_WORDS],
@@ -350,7 +350,7 @@ fn a_sample_not_after_the_last_is_refused() {
 /// The first sample has no last one to come after, but its age still counts.
 #[test]
 fn a_first_sample_from_long_ago_is_kept_and_not_shown() {
-    let mut m = matrix();
+    let mut m = framer();
     push(&mut m, 0, &sample(0, i64::MIN, 0), 10).unwrap();
     assert_eq!(slot0(&mut m, P), Slot::Missing);
     push(&mut m, 0, &sample(0, P + 5, 1), P + 10).unwrap();
@@ -359,7 +359,7 @@ fn a_first_sample_from_long_ago_is_kept_and_not_shown() {
 
 #[test]
 fn a_refusal_hides_a_good_sample_for_one_frame() {
-    let mut m = matrix();
+    let mut m = framer();
     let good = sample(0, 1000, 0);
     let bad = sample(0, 5 * P, 1);
     // Either order in the period.
@@ -375,7 +375,7 @@ fn a_refusal_hides_a_good_sample_for_one_frame() {
 
 #[test]
 fn refusals_are_counted_up_to_what_the_word_holds() {
-    let mut m = matrix();
+    let mut m = framer();
     for _ in 0..70_000 {
         push(&mut m, 0, &sample(0, P, 0), 5).unwrap_err();
     }
@@ -392,7 +392,7 @@ fn refusals_are_counted_up_to_what_the_word_holds() {
 /// Whatever one driver sends, the other slots stay as they were.
 #[test]
 fn a_driver_reaches_no_slot_but_its_own() {
-    let mut m = matrix();
+    let mut m = framer();
     let kept = [sample(0, 10, 0), sample(1, 20, 0), sample(2, 30, 0)];
     for (slot, s) in kept.iter().enumerate() {
         push(&mut m, slot, s, 50).unwrap();
@@ -409,7 +409,7 @@ fn a_driver_reaches_no_slot_but_its_own() {
 
 #[test]
 fn each_caller_has_its_one_request_and_no_other() {
-    let mut m = matrix();
+    let mut m = framer();
     let good = sample_to_words(&sample(0, 10, 0));
     let mut serve = |caller, label, words: &[u64]| {
         let mut reply = [7; MESSAGE_WORDS];
@@ -417,12 +417,12 @@ fn each_caller_has_its_one_request_and_no_other() {
         assert_eq!((r.words, reply), (0, [7; MESSAGE_WORDS]));
         r.label
     };
-    assert_eq!(serve(Caller::Driver(0), MATRIX_FETCH, &[]), MATRIX_UNKNOWN);
-    assert_eq!(serve(Caller::Driver(0), 0, &good), MATRIX_UNKNOWN);
-    assert_eq!(serve(Caller::Consumer, MATRIX_PUSH, &good), MATRIX_UNKNOWN);
-    assert_eq!(serve(Caller::Consumer, MATRIX_FETCH, &[0]), MATRIX_UNKNOWN);
-    assert_eq!(serve(Caller::Consumer, 3, &[]), MATRIX_UNKNOWN);
-    assert_eq!(serve(Caller::Consumer, MATRIX_FETCH, &[]), MATRIX_NONE);
+    assert_eq!(serve(Caller::Driver(0), FRAMER_FETCH, &[]), FRAMER_UNKNOWN);
+    assert_eq!(serve(Caller::Driver(0), 0, &good), FRAMER_UNKNOWN);
+    assert_eq!(serve(Caller::Consumer, FRAMER_PUSH, &good), FRAMER_UNKNOWN);
+    assert_eq!(serve(Caller::Consumer, FRAMER_FETCH, &[0]), FRAMER_UNKNOWN);
+    assert_eq!(serve(Caller::Consumer, 3, &[]), FRAMER_UNKNOWN);
+    assert_eq!(serve(Caller::Consumer, FRAMER_FETCH, &[]), FRAMER_NONE);
     // None of them counts as a refused push.
     assert_eq!(slot0(&mut m, P), Slot::Missing);
 }
@@ -520,7 +520,7 @@ fn a_sample_starts_the_lead_before_the_next_frame_it_can_make() {
 fn the_ends_of_the_clock_do_not_panic() {
     for t in [i64::MIN, -1, i64::MAX] {
         next_start(at(t));
-        let mut m = Matrix::new(EXPECTED, at(t));
+        let mut m = Framer::new(EXPECTED, at(t));
         m.tick(at(i64::MAX));
         push(&mut m, 0, &sample(0, i64::MIN, 0), i64::MAX).unwrap();
         m.tick(at(i64::MAX));
@@ -537,14 +537,14 @@ fn every_order_of_steps_gives_the_frames_the_rule_gives() {
     const CHOICES: u32 = 7;
     let mut frames = 0;
     for order in 0..CHOICES.pow(STEPS) {
-        let mut m = matrix();
+        let mut m = framer();
         let mut now = 0;
         // Every push: when, which slot, and the sample if it was accepted.
         let mut log: Vec<(i64, usize, Option<Sample>)> = Vec::new();
         let mut newest = [i64::MIN; 2];
         let mut before = 0;
         let mut rest = order;
-        let mut check = |m: &mut Matrix<3>, log: &[(i64, usize, Option<Sample>)], now: i64| {
+        let mut check = |m: &mut Framer<3>, log: &[(i64, usize, Option<Sample>)], now: i64| {
             let time = now / P * P;
             assert_eq!(m.take_closed(), time > before, "order {order} at {now}");
             if time == before {

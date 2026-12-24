@@ -28,7 +28,7 @@ and the chip's own temperature (`sel4/README.md`).
 | `deadlines` (`sensor-deadlines`) | One deadline for each of several clients, behind one alarm |
 | `imx-gpt` (`sensor-imx-gpt`) | The i.MX 8M general-purpose timer as one-shot timeout sources, one per output compare, its rate measured against a clock |
 | `imx-tmu` (`sensor-imx-tmu`) | The i.MX 8M Plus's own thermal sensor: the chip's temperature at two places, no wiring |
-| `matrix` (`sensor-matrix`) | Samples of several sensors as one time-aligned frame per period, every message from a driver checked |
+| `framer` (`sensor-framer`) | Samples of several sensors as one time-aligned frame per period, every message from a driver checked |
 | `wire` (`sensor-wire`) | Samples and I2C requests as 64-bit message words, for IPC in registers |
 | `fake` (`sensor-fake`) | Fake clock, I2C bus with pluggable device models, 1-Wire bus, GPIO lines with scheduled edges |
 | `sel4/` | Microkit protection domains for the RSB-3720, in a workspace of its own on a pinned nightly |

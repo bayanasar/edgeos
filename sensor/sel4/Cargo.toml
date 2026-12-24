@@ -5,7 +5,7 @@
 # worth testing lives in the portable crates.
 [workspace]
 resolver = "3"
-members = ["common", "timer", "i2c-imx", "matrix", "bmp280", "pcf8591", "tmu", "consumer", "flood", "liar", "meter"]
+members = ["common", "timer", "i2c-imx", "framer", "bmp280", "pcf8591", "tmu", "consumer", "flood", "liar", "meter"]
 
 [workspace.package]
 edition = "2024"
@@ -21,7 +21,7 @@ sensor-i2c-queue = { path = "../i2c-queue" }
 sensor-imx-gpt = { path = "../imx-gpt" }
 sensor-imx-i2c = { path = "../imx-i2c" }
 sensor-imx-tmu = { path = "../imx-tmu" }
-sensor-matrix = { path = "../matrix" }
+sensor-framer = { path = "../framer" }
 sensor-pcf8591 = { path = "../drivers/pcf8591" }
 sensor-wire = { path = "../wire" }
 pd-common = { path = "common" }

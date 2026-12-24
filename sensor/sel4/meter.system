@@ -28,8 +28,8 @@
         <irq irq="70" id="1" />
     </protection_domain>
 
-    <protection_domain name="matrix" priority="252" budget="1000000" period="1000000">
-        <program_image path="matrix.elf" />
+    <protection_domain name="framer" priority="252" budget="1000000" period="1000000">
+        <program_image path="framer.elf" />
         <map mr="stamps" vaddr="0x2001000" perms="rw" setvar_vaddr="stamps" />
     </protection_domain>
 
@@ -45,7 +45,7 @@
     </channel>
 
     <channel>
-        <end pd="matrix" id="3" pp="true" notify="false" />
+        <end pd="framer" id="3" pp="true" notify="false" />
         <end pd="timer" id="4" />
     </channel>
 
@@ -56,7 +56,7 @@
 
     <channel>
         <end pd="costs" id="1" pp="true" notify="false" />
-        <end pd="matrix" id="0" notify="false" />
+        <end pd="framer" id="0" notify="false" />
     </channel>
 
     <channel>
@@ -66,7 +66,7 @@
 
     <channel>
         <end pd="costs" id="3" pp="true" notify="false" />
-        <end pd="matrix" id="4" />
+        <end pd="framer" id="4" />
     </channel>
 
     <!-- As the PCF8591's client, but at an address where there is no chip. -->

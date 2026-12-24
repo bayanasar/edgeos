@@ -19,7 +19,7 @@ consumer-floods    consumer flood  10
 all-flood          bmp280   flood  10  pcf8591  flood  10  tmu      flood  10  consumer flood  10
 i2c-stops          i2c-imx  stop   311
 i2c-spins          i2c-imx  spin   311
-matrix-stops       matrix   stop   10
+framer-stops       framer   stop   10
 timer-stops        timer    stop   1000
 timer-line         timer    line   1000
 timer-stuck        timer    stuck  1000

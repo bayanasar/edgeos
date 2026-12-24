@@ -3,10 +3,10 @@
 
 use core::time::Duration;
 
-use pd_common::{CONSUMER_TO_MATRIX, CONSUMER_TO_TIMER, CounterClock, TimerClient, TimerClock};
+use pd_common::{CONSUMER_TO_FRAMER, CONSUMER_TO_TIMER, CounterClock, TimerClient, TimerClock};
 use sel4_microkit::{MessageInfo, with_msg_regs};
 use sensor_core::bus::Clock;
-use sensor_matrix::MATRIX_FETCH;
+use sensor_framer::FRAMER_FETCH;
 
 /// Sleeps for a second, and drops the signals of the frames that close.
 pub fn sleep() {
@@ -24,7 +24,7 @@ pub fn flood(clock: &CounterClock, timer: &TimerClient, last: Option<u32>) {
         if let Some(t) = clock.now().checked_add(Duration::from_micros(5)) {
             timer.set(t);
         }
-        let reply = CONSUMER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_FETCH, 0));
+        let reply = CONSUMER_TO_FRAMER.pp_call(MessageInfo::new(FRAMER_FETCH, 0));
         let number = with_msg_regs(|mrs| mrs[1] as u32);
         if reply.label() == 0 && last != Some(number) {
             return;

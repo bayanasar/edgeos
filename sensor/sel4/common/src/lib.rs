@@ -32,8 +32,8 @@ pub const TIMER_FROM_I2C: Channel = Channel::new(1);
 pub const TIMER_FROM_BMP280: Channel = Channel::new(2);
 /// In the timer's domain: the PCF8591 domain.
 pub const TIMER_FROM_PCF8591: Channel = Channel::new(3);
-/// In the timer's domain: the matrix's domain.
-pub const TIMER_FROM_MATRIX: Channel = Channel::new(4);
+/// In the timer's domain: the framer's domain.
+pub const TIMER_FROM_FRAMER: Channel = Channel::new(4);
 /// In the timer's domain: the domain of the chip's thermal sensor.
 pub const TIMER_FROM_TMU: Channel = Channel::new(5);
 /// In the timer's domain: the consumer.
@@ -48,27 +48,27 @@ pub const I2C_TO_TIMER: Channel = Channel::new(2);
 /// In the I2C controller's domain: the PCF8591 domain.
 pub const I2C_FROM_PCF8591: Channel = Channel::new(3);
 
-/// In the matrix's domain: the BMP280 domain, whose samples fill slot 0.
-pub const MATRIX_FROM_BMP280: Channel = Channel::new(0);
-/// In the matrix's domain: the PCF8591 domain, slot 1.
-pub const MATRIX_FROM_PCF8591: Channel = Channel::new(1);
-/// In the matrix's domain: the domain of the chip's thermal sensor, slot 2.
-pub const MATRIX_FROM_TMU: Channel = Channel::new(2);
-/// In the matrix's domain: its channel to the timer's domain.
-pub const MATRIX_TO_TIMER: Channel = Channel::new(3);
-/// In the matrix's domain: the consumer.
-pub const MATRIX_TO_CONSUMER: Channel = Channel::new(4);
+/// In the framer's domain: the BMP280 domain, whose samples fill slot 0.
+pub const FRAMER_FROM_BMP280: Channel = Channel::new(0);
+/// In the framer's domain: the PCF8591 domain, slot 1.
+pub const FRAMER_FROM_PCF8591: Channel = Channel::new(1);
+/// In the framer's domain: the domain of the chip's thermal sensor, slot 2.
+pub const FRAMER_FROM_TMU: Channel = Channel::new(2);
+/// In the framer's domain: its channel to the timer's domain.
+pub const FRAMER_TO_TIMER: Channel = Channel::new(3);
+/// In the framer's domain: the consumer.
+pub const FRAMER_TO_CONSUMER: Channel = Channel::new(4);
 
 /// In a sensor driver's domain, the same in each: its channel to the I2C
 /// controller's domain, if its sensor is on the bus.
 pub const DRIVER_TO_I2C: Channel = Channel::new(0);
-/// In a sensor driver's domain: its channel to the matrix's domain.
-pub const DRIVER_TO_MATRIX: Channel = Channel::new(1);
+/// In a sensor driver's domain: its channel to the framer's domain.
+pub const DRIVER_TO_FRAMER: Channel = Channel::new(1);
 /// In a sensor driver's domain: its channel to the timer's domain.
 pub const DRIVER_TO_TIMER: Channel = Channel::new(2);
 
-/// In the consumer: its channel to the matrix's domain.
-pub const CONSUMER_TO_MATRIX: Channel = Channel::new(0);
+/// In the consumer: its channel to the framer's domain.
+pub const CONSUMER_TO_FRAMER: Channel = Channel::new(0);
 /// In the consumer: its channel to the timer's domain.
 pub const CONSUMER_TO_TIMER: Channel = Channel::new(1);
 

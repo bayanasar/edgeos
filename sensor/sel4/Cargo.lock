@@ -207,7 +207,7 @@ dependencies = [
  "sel4",
  "sel4-microkit",
  "sensor-core",
- "sensor-matrix",
+ "sensor-framer",
  "sensor-wire",
 ]
 
@@ -218,7 +218,7 @@ dependencies = [
  "pd-common",
  "sel4-microkit",
  "sensor-core",
- "sensor-matrix",
+ "sensor-framer",
 ]
 
 [[package]]
@@ -228,8 +228,18 @@ dependencies = [
  "pd-common",
  "sel4-microkit",
  "sensor-core",
- "sensor-matrix",
+ "sensor-framer",
  "sensor-wire",
+]
+
+[[package]]
+name = "pd-framer"
+version = "0.1.0"
+dependencies = [
+ "pd-common",
+ "sel4-microkit",
+ "sensor-core",
+ "sensor-framer",
 ]
 
 [[package]]
@@ -251,18 +261,8 @@ dependencies = [
  "pd-common",
  "sel4-microkit",
  "sensor-core",
- "sensor-matrix",
+ "sensor-framer",
  "sensor-wire",
-]
-
-[[package]]
-name = "pd-matrix"
-version = "0.1.0"
-dependencies = [
- "pd-common",
- "sel4-microkit",
- "sensor-core",
- "sensor-matrix",
 ]
 
 [[package]]
@@ -272,7 +272,7 @@ dependencies = [
  "pd-common",
  "sel4-microkit",
  "sensor-core",
- "sensor-matrix",
+ "sensor-framer",
  "sensor-wire",
 ]
 
@@ -679,6 +679,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sensor-framer"
+version = "0.1.0"
+dependencies = [
+ "sensor-core",
+ "sensor-wire",
+]
+
+[[package]]
 name = "sensor-i2c-queue"
 version = "0.1.0"
 dependencies = [
@@ -705,14 +713,6 @@ name = "sensor-imx-tmu"
 version = "0.1.0"
 dependencies = [
  "sensor-core",
-]
-
-[[package]]
-name = "sensor-matrix"
-version = "0.1.0"
-dependencies = [
- "sensor-core",
- "sensor-wire",
 ]
 
 [[package]]

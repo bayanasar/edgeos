@@ -1,7 +1,7 @@
 [package]
 name = "pd-pcf8591"
 version = "0.1.0"
-description = "The PCF8591 driver with no device access: a client of the I2C, timer and matrix domains that serves no one"
+description = "The PCF8591 driver with no device access: a client of the I2C, timer and framer domains that serves no one"
 edition.workspace = true
 license.workspace = true
 

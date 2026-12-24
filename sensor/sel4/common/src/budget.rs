@@ -55,7 +55,7 @@ const I2C: Costs = Costs {
     call: 4_000,
     cold: 44_000,
 };
-const MATRIX: Costs = Costs {
+const FRAMER: Costs = Costs {
     client_call: 1_600,
     call: 2_500,
     cold: 31_000,
@@ -66,7 +66,7 @@ const DEADLINE: u32 = 5_500;
 /// The worst that one call can cost `timer`: it sets a deadline about 3 us
 /// ahead, which comes before the client runs again.
 const CLOSE_DEADLINE: u32 = 12_000;
-/// `matrix` closes a frame.
+/// `framer` closes a frame.
 const FRAME: u32 = 13_000;
 
 /// A transfer: what it costs `i2c_imx` from the submit to the collect, and how
@@ -112,7 +112,7 @@ const fn transfers(t: &Transfer) -> u32 {
     (PERIOD * t.cost).div_ceil(t.time) * 1000
 }
 
-/// `i2c_imx`'s two calls for each transfer, for `matrix` and each client one
+/// `i2c_imx`'s two calls for each transfer, for `framer` and each client one
 /// deadline set and one that comes, and a client that sets close ones. That one
 /// has nothing left for transfers, so they are the others'.
 const fn timer_needs(client: u32) -> u32 {
@@ -136,9 +136,9 @@ const fn i2c_needs(client: u32) -> u32 {
 
 /// A frame, a push from each driver, the consumer's fetch, and a client that
 /// only calls.
-const fn matrix_needs(client: u32) -> u32 {
-    let calls = (DRIVERS + 1) * MATRIX.call;
-    us(MATRIX.cold + FRAME + calls + flood(client, &MATRIX, MATRIX.call)) + KERNEL_RESERVE
+const fn framer_needs(client: u32) -> u32 {
+    let calls = (DRIVERS + 1) * FRAMER.call;
+    us(FRAMER.cold + FRAME + calls + flood(client, &FRAMER, FRAMER.call)) + KERNEL_RESERVE
 }
 
 const fn starts_with(text: &[u8], at: usize, what: &[u8]) -> bool {
@@ -169,7 +169,7 @@ const fn number(text: &[u8], mut at: usize, what: &[u8]) -> (u32, usize) {
 const fn check(file: &str) {
     let text = file.as_bytes();
     let (mut total, mut client, mut at) = (0, 0, 0);
-    let (mut timer, mut i2c, mut matrix) = (0, 0, 0);
+    let (mut timer, mut i2c, mut framer) = (0, 0, 0);
     while at < text.len() {
         if starts_with(text, at, b"<protection_domain ") {
             let (budget, b) = number(text, at, b" budget=\"");
@@ -183,8 +183,8 @@ const fn check(file: &str) {
                 timer = budget;
             } else if starts_with(text, at, b"name=\"i2c_imx\"") {
                 i2c = budget;
-            } else if starts_with(text, at, b"name=\"matrix\"") {
-                matrix = budget;
+            } else if starts_with(text, at, b"name=\"framer\"") {
+                framer = budget;
             } else if budget > client {
                 client = budget;
             }
@@ -196,13 +196,13 @@ const fn check(file: &str) {
     assert!(timer >= timer_needs(client), "timer's budget is too small");
     assert!(i2c >= i2c_needs(client), "i2c_imx's budget is too small");
     assert!(
-        matrix >= matrix_needs(client),
-        "matrix's budget is too small"
+        framer >= framer_needs(client),
+        "framer's budget is too small"
     );
 }
 
 const _: () = {
     check(include_str!("../../rsb3720.system"));
     check(include_str!("../../two-sensors.system"));
-    check(include_str!("../../matrix.system"));
+    check(include_str!("../../three-sensors.system"));
 };

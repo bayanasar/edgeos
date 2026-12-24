@@ -9,8 +9,8 @@ Status: a frame every 100 ms from one to three sensors; passes in QEMU's imx8mp-
 
 There are three images. `rsb3720.system` has one sensor, the BMP280, and makes
 `sensor.img`. `two-sensors.system` adds a PCF8591 on the same bus and makes
-`two-sensors.img`. `matrix.system` adds the chip's own thermal sensor and makes
-`matrix.img`.
+`two-sensors.img`. `three-sensors.system` adds the chip's own thermal sensor and
+makes `three-sensors.img`.
 
 ## The domains
 
@@ -18,11 +18,11 @@ There are three images. `rsb3720.system` has one sensor, the BMP280, and makes
 |---|---|---|---|
 | `timer` | 254 | GPT1's register page at `0x302d0000`, uncached, and its interrupt (SPI 55) | nothing |
 | `i2c_imx` | 253 | I2C4's register page at `0x30a50000`, uncached, and its interrupt (SPI 38) | `timer`, to set and cancel a deadline |
-| `matrix` | 252 | no device | `timer`, to set the time of the next frame |
-| `bmp280` | 200 | no device | `i2c_imx`, twice per transfer, and once for its counts; `timer`, to set the end of each sleep; `matrix`, once per sample |
+| `framer` | 252 | no device | `timer`, to set the time of the next frame |
+| `bmp280` | 200 | no device | `i2c_imx`, twice per transfer, and once for its counts; `timer`, to set the end of each sleep; `framer`, once per sample |
 | `pcf8591`, not in `rsb3720.system` | 200 | no device | as `bmp280` |
-| `tmu`, in `matrix.system` | 200 | the thermal unit's register page at `0x30260000`, uncached | `timer`, to set the end of each sleep; `matrix`, once per sample |
-| `consumer` | 100 | no device | `matrix`, once per frame; `timer`, to notice that frames have stopped |
+| `tmu`, in `three-sensors.system` | 200 | the thermal unit's register page at `0x30260000`, uncached | `timer`, to set the end of each sleep; `framer`, once per sample |
+| `consumer` | 100 | no device | `framer`, once per frame; `timer`, to notice that frames have stopped |
 
 The first three are servers: each answers a call at once from its own state and
 never waits inside one. The others are clients only and serve no one, so they
@@ -94,7 +94,7 @@ may block for as long as their sensor or the next frame takes.
   over an `I2c` that submits to `i2c_imx` and collects. The bytes are copied
   both ways in message registers (`sensor-wire`): at most 16 written and 32
   read per transfer. 60 ms before each frame a driver wakes on the timer,
-  takes a sample and pushes it to `matrix` (`driver::run` in `common`). If the
+  takes a sample and pushes it to `framer` (`driver::run` in `common`). If the
   sample fails it says so once, pushes nothing and tries again for the next
   frame. The sleeps inside a driver, for the BMP280 2 ms after a reset, 5.5 ms
   for each conversion and 1 ms between status polls, block as well: each asks
@@ -120,7 +120,7 @@ may block for as long as their sensor or the next frame takes.
 - The drivers and `consumer` wait with `seL4_Wait` on their own endpoint
   (`wait_input` in `common`), because they have no Microkit event loop to
   return to. That is sound because no channel lets another domain call them.
-- `matrix` runs `sensor-matrix`. Each driver has a slot, found by the channel
+- `framer` runs `sensor-framer`. Each driver has a slot, found by the channel
   its push arrived on, and every field of the sample is checked. Every 100 ms
   the domain closes a frame from the newest sample in each slot, signals
   `consumer` and hands the frame out when asked. It calls no driver and never
@@ -165,7 +165,7 @@ fails if a system file breaks it:
 |---|---|---|---|---|---|---|
 | `timer` | 7 calls for transfers, 5 deadlines set and come: 57.5 | 29 | 14 deadlines close ahead: 168 | 20 | 275 | 280 |
 | `i2c_imx` | in the flood | 44 | transfers that the chip refuses, one after the other: 326, and 6 calls: 24 | 20 | 414 | 420 |
-| `matrix` | a frame, 3 pushes and a fetch: 23 | 31 | 13 calls: 32.5 | 20 | 107 | 110 |
+| `framer` | a frame, 3 pushes and a fetch: 23 | 31 | 13 calls: 32.5 | 20 | 107 | 110 |
 | the three drivers and `consumer` | | | | | | 40 each |
 | together | | | | | | 970 of 1000 |
 
@@ -222,7 +222,7 @@ anything else:
   without a chip in place of the PCF8591's, a client with a client's budget that
   costs them as much as it can in one way after the other, and below them a
   domain that adds up how much of each 1000 us the others ran.
-- `lateness.img` and `lateness-two.img`: `matrix.system` and `two-sensors.system`
+- `lateness.img` and `lateness-two.img`: `three-sensors.system` and `two-sensors.system`
   with a `consumer` that measures how late each of 1000 frames gets to it.
 
 On the board on 2026-12-22, with the processor at 1200 MHz, in microseconds. The
@@ -234,7 +234,7 @@ clock is the generic counter at 8 MHz, so a reading is off by up to 0.125.
 | its client | 4000 | 1.6 | 1.8 | 1.9 | 2.1 |
 | a call of 120 words refused, `timer` | 4000 | 2.1 | 2.3 | 4.6 | 5.0 |
 | its client | 4000 | 1.6 | 1.8 | 1.8 | 3.9 |
-| a push, `matrix` | 4000 | 2.1 | 2.3 | 2.3 | 8.9 |
+| a push, `framer` | 4000 | 2.1 | 2.3 | 2.3 | 8.9 |
 | its client | 4000 | 1.6 | 1.8 | 1.9 | 2.9 |
 | a call of 120 words refused, `i2c_imx` | 4000 | 3.3 | 3.5 | 5.8 | 6.1 |
 | its client | 4000 | 1.1 | 1.1 | 1.3 | 1.4 |
@@ -242,7 +242,7 @@ clock is the generic counter at 8 MHz, so a reading is off by up to 0.125.
 | the second | 300 | 2.4 | 2.6 | 4.8 | 4.8 |
 | an interrupt of `timer`, up to the signal | 2000 | 5.0 | 5.3 | 5.4 | 10.3 |
 | the same after a cold cache | 300 | 8.4 | 9.3 | 11.9 | 12.0 |
-| a frame closes, `timer` and `matrix` | 60 | 12.5 | 12.6 | 19.4 | 22.9 |
+| a frame closes, `timer` and `framer` | 60 | 12.5 | 12.6 | 19.4 | 22.9 |
 | the same after a cold cache | 60 | 35.8 | 39.9 | 43.6 | 44.1 |
 | a transfer that ends after 1 byte, refused, `i2c_imx` and `timer` | 300 | 37.9 | 38.4 | 40.9 | 41.8 |
 | how long it takes | 300 | 126.8 | 127.1 | 129.5 | 130.1 |
@@ -260,7 +260,7 @@ other memory read all the time:
 | deadlines of `timer` 1 s ahead | 45.7 | 47.8 | 64.8 | 83.1 |
 | 2.75 to 3.25 us ahead | 144.8 | 165.7 | 168.0 | 171.7 |
 | 6 us ahead | 115.1 | 116.1 | 130.6 | 139.1 |
-| pushes to `matrix` | 49.0 | 49.7 | 63.8 | 78.5 |
+| pushes to `framer` | 49.0 | 49.7 | 63.8 | 78.5 |
 | refused calls to `i2c_imx` | 65.0 | 65.8 | 80.8 | 97.0 |
 | transfers of 2 bytes | 131.1 | 230.3 | 231.3 | 261.8 |
 | the same, with 1 to 5 refused calls during each | 135.3 | 220.3 | 221.2 | 219.6 |
@@ -292,7 +292,7 @@ nightly in `rust-toolchain.toml`; both steps install it into the work
 directory, not on the host.
 
 The portable crates build and test on stable from `..`:
-`cargo test -p sensor-imx-i2c -p sensor-i2c-queue -p sensor-imx-gpt -p sensor-imx-tmu -p sensor-deadlines -p sensor-matrix -p sensor-wire`.
+`cargo test -p sensor-imx-i2c -p sensor-i2c-queue -p sensor-imx-gpt -p sensor-imx-tmu -p sensor-deadlines -p sensor-framer -p sensor-wire`.
 The controller driver is tested against a register model of the controller
 with the fake bus's devices behind it, including the BMP280 driver end to end,
 polled and interrupt-driven; the queue in every order of 8 steps that 3
@@ -308,7 +308,7 @@ bash qemu.sh /tmp/sensor-work          # after build.sh image
 
 Runs the images on QEMU's `imx8mp-evk`: `sensor.img` with I2C4 empty and with
 a BMP280's registers on it, `two-sensors.img` with both sensors and with the
-PCF8591 missing, and `matrix.img` with both. It checks what 25 frames in a row
+PCF8591 missing, and `three-sensors.img` with both. It checks what 25 frames in a row
 held, slot by slot, and the counts of the controller domain's waits and the
 drivers' sleeps. `qemu.sh` says where QEMU's machine differs from the board:
 it needs a stub in place of the secure firmware's interrupt setup, its I2C
@@ -335,7 +335,7 @@ bash build.sh faults /tmp/sensor-work  # after build.sh image
 bash qemu.sh /tmp/sensor-work faults
 ```
 
-Each image of `qemu/faults.txt` is `matrix.system` with one domain, or several,
+Each image of `qemu/faults.txt` is `three-sensors.system` with one domain, or several,
 that work for a while and then go wrong. It is that domain's own program with
 a fault put in (`fault.rs` in `common`, a feature that no other image is built
 with), or, for a driver that lies, a program in its place. The others are as
@@ -360,12 +360,12 @@ fault is what would contain it in use. 25 frames then read:
 | `i2c-stops`, `i2c-spins` | the domain crashes, or never blocks again, with a byte on the bus | 7 fresh, 4 stale, 14 missing | the same | fresh |
 | `i2c-stuck` | the bus never turns busy again, as if a chip held it | 9 fresh, 4 stale, 12 missing | 10 fresh, 4 stale, 11 missing | fresh |
 | `i2c-line` | the controller's interrupt line stays up from some byte on | fresh | fresh | fresh |
-| `matrix-stops`, `matrix-spins` | the domain crashes, or never blocks again, as the 10th frame closes | 9 fresh | 9 fresh | 9 fresh |
+| `framer-stops`, `framer-spins` | the domain crashes, or never blocks again, as the 10th frame closes | 9 fresh | 9 fresh | 9 fresh |
 | `consumer-sleeps` | it fetches nothing for 1 s | fresh in all it fetched | fresh | fresh |
 
-Without `matrix` there are no more frames after the ninth, and `consumer` says
+Without `framer` there are no more frames after the ninth, and `consumer` says
 so 500 ms later. In `consumer-sleeps` the numbers show 10 that closed while it
-slept: `matrix` keeps only the newest. In every other image of the table no
+slept: `framer` keeps only the newest. In every other image of the table no
 frame is left out, and each reaches `consumer` within 0.2 ms of its time, but
 for the two in which `consumer` floods too: 0.9 ms alone, 2.0 ms with all
 three drivers.
@@ -423,15 +423,18 @@ u-boot=> md.l 0x30384620 1      # thermal unit's gate: 0x00000003, on
 u-boot=> md.l 0x3026003c 1      # TRIM, only if the gate is on: 0x00000080
 ```
 
-`build.sh board-faults` makes `matrix.img` with a domain that goes wrong, as for
-QEMU but without its two features `byte-time` and `stand-in`: the images of
+`build.sh board-faults` makes `three-sensors.img` with a domain that goes wrong,
+as for QEMU but without its two features `byte-time` and `stand-in`: the images of
 `board-faults.txt`, in `out/board-faults`. `build.sh meter` makes the images
 that measure (What calls cost), in `out/meter`.
 
 ## Result on the board with frames (2026-12-22)
 
-`matrix.img`, 3 boots of 3 good. Each reported 7 times 25 frames: all three slots
-fresh in every one but the first, which closes before the drivers' first
+These runs were made at `98ad19a`, before the framer and its image had their
+names, so the logs and the paths of that commit say otherwise.
+
+`three-sensors.img`, 3 boots of 3 good. Each reported 7 times 25 frames: all
+three slots fresh in every one but the first, which closes before the drivers' first
 samples, and none left out. `consumer` had each frame at most 39 us after its
 time. The bus counts are those of QEMU, `transfers=355 irq=1841 expired=0`: the
 interrupt ended the wait for each byte. The BMP280 read 22.9 C in the room, and
@@ -472,7 +475,7 @@ priority and prints 1366 characters about the domain that crashed, which takes
 over 100 ms at 115200 baud. It prints only where the kernel does, so a release build
 is presumed not to have this. In QEMU a character takes no time.
 
-After `matrix-stops` there are no more frames, and `consumer` says so. After
+After `framer-stops` there are no more frames, and `consumer` says so. After
 `timer-stops` nothing is printed any more. `timer-line` and `timer-stuck` keep the
 timer's own interrupt line up: its interrupt then comes before every call and uses
 up its budget, so there are only a few frames, seconds apart, or none. No other
@@ -504,7 +507,7 @@ took to get to the reading: beside the missing PCF8591 the BMP280 waits 10 ms
 for a transfer that hangs. Beside `flood` each of its transfers does, and its
 first sample, which has the sensor's start-up before it, misses its frame. The
 thermal unit's slot is fresh in all frames of the last two runs, 60 ms old,
-where stand-in registers fill it. In `matrix.img` itself, which QEMU gives no
+where stand-in registers fill it. In `three-sensors.img` itself, which QEMU gives no
 thermal unit, `tmu` says once `no sample: NotReady` and the other two slots
 are fresh in all. With bytes that take 90 us,
 `transfers=355 irq=1841 expired=0`: 1841 is the number of bytes on the bus, so

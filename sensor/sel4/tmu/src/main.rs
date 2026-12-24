@@ -2,7 +2,7 @@
 //! The driver of the chip's own thermal sensor in a protection domain of its
 //! own. It holds the thermal unit's register page and nothing else: no clock
 //! and no fuses. So the boot loader must leave the unit clocked, and its
-//! calibration loaded. It is a client of the timer's domain and the matrix's,
+//! calibration loaded. It is a client of the timer's domain and the framer's,
 //! and a server to no one.
 
 #![no_std]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! What every sensor driver's domain does: wake, take a sample, push it to the
-//! matrix's domain. A driver answers no one, so it may block on its own signals
+//! framer's domain. A driver answers no one, so it may block on its own signals
 //! for as long as its sensor takes.
 
 use core::fmt::Debug;
@@ -8,12 +8,12 @@ use core::fmt::Debug;
 use sel4_microkit::{Channel, MessageInfo, Never, debug_println, with_msg_regs_mut};
 use sensor_core::bus::Clock;
 use sensor_core::sample::Sample;
-use sensor_matrix::{MATRIX_PUSH, next_start};
+use sensor_framer::{FRAMER_PUSH, next_start};
 use sensor_wire::{SAMPLE_WORDS, sample_to_words};
 
 use crate::fault::{self, Fault};
 use crate::{
-    DRIVER_TO_I2C, DRIVER_TO_MATRIX, DRIVER_TO_TIMER, TimerClient, TimerClock, i2c_counts,
+    DRIVER_TO_FRAMER, DRIVER_TO_I2C, DRIVER_TO_TIMER, TimerClient, TimerClock, i2c_counts,
 };
 
 /// A driver prints how things went once: its own pushes and sleeps after this
@@ -28,10 +28,10 @@ const REPORT_AFTER: u32 = 38;
 
 /// Puts `sample` in the slot of the driver that calls. The label of a refusal
 /// if it is not accepted.
-pub fn push(matrix: Channel, sample: &Sample) -> Result<(), u64> {
+pub fn push(framer: Channel, sample: &Sample) -> Result<(), u64> {
     with_msg_regs_mut(|mrs| mrs[..SAMPLE_WORDS].copy_from_slice(&sample_to_words(sample)));
-    match matrix
-        .pp_call(MessageInfo::new(MATRIX_PUSH, SAMPLE_WORDS))
+    match framer
+        .pp_call(MessageInfo::new(FRAMER_PUSH, SAMPLE_WORDS))
         .label()
     {
         0 => Ok(()),
@@ -62,7 +62,7 @@ impl Driver {
             match read(&clock) {
                 Ok(sample) => {
                     failing = false;
-                    if push(DRIVER_TO_MATRIX, &sample).is_err() {
+                    if push(DRIVER_TO_FRAMER, &sample).is_err() {
                         refused = refused.saturating_add(1);
                     }
                 }

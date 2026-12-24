@@ -5,7 +5,7 @@
 #   build.sh sdk   WORK   Microkit SDK for the RSB-3720, in WORK/microkit
 #   build.sh image WORK   in WORK/out, sensor.img from rsb3720.system,
 #                         two-sensors.img from two-sensors.system and
-#                         matrix.img from matrix.system; in WORK/out/qemu-only,
+#                         three-sensors.img from three-sensors.system; in WORK/out/qemu-only,
 #                         images for qemu.sh alone
 #   build.sh faults WORK  after image, in WORK/out/faults, the images that
 #                         qemu/faults.txt lists, for qemu.sh WORK faults
@@ -124,7 +124,7 @@ sys.stdout.buffer.write(struct.pack(\"<2I\", $n, $2))"
                 aarch64-linux-gnu-objcopy --update-section .fault=$dir/plan \
                     $programs/$domain.elf $dir/$domain.elf
             done
-            pack matrix.system $out/$name $dir $others
+            pack three-sensors.system $out/$name $dir $others
         done
     }
 '
@@ -177,12 +177,12 @@ image)
             /work/toolchains/cargo/git/checkouts/rust-sel4-*/"$RUST_SEL4_REV"/crates/sel4-microkit/base/src/ipc.rs
         pack rsb3720.system sensor /work/out
         pack two-sensors.system two-sensors /work/out
-        pack matrix.system matrix /work/out
-        pack matrix.system qemu-only/matrix /work/out/qemu-only /work/out
-        pack matrix.system qemu-only/flood \
+        pack three-sensors.system three-sensors /work/out
+        pack three-sensors.system qemu-only/three-sensors /work/out/qemu-only /work/out
+        pack three-sensors.system qemu-only/flood \
             /work/out/qemu-only/flood /work/out/qemu-only /work/out
     '
-    echo "Images: $work/out/"{sensor,two-sensors,matrix}.img
+    echo "Images: $work/out/"{sensor,two-sensors,three-sensors}.img
     ;;
 faults)
     [[ -f $work/out/qemu-only/i2c-imx.elf ]] || {
@@ -191,7 +191,7 @@ faults)
     }
     stage
     # A domain that goes wrong is built with the feature fault. All others in
-    # its image are those of out/qemu-only/matrix.img.
+    # its image are those of out/qemu-only/three-sensors.img.
     "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers$fault_images"'
         out=/work/out/faults
         rm -rf $out
@@ -207,7 +207,7 @@ board-faults)
         exit 1
     }
     stage
-    # As faults, but the other domains are those of matrix.img, and nothing
+    # As faults, but the other domains are those of three-sensors.img, and nothing
     # stands in for a byte's time on the bus or for the thermal unit.
     "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers$fault_images"'
         out=/work/out/board-faults
@@ -229,7 +229,7 @@ meter)
     "${container[@]}" -w /work/src/sensor/sel4 "$image" sh -ec "$helpers"'
         out=/work/out/meter
         rm -rf $out
-        domains $out/programs -p pd-timer -p pd-i2c-imx -p pd-matrix -p pd-meter \
+        domains $out/programs -p pd-timer -p pd-i2c-imx -p pd-framer -p pd-meter \
             --features pd-common/meter,pd-common/nobody
         mkdir $out/lateness $out/load
         mv $out/programs/hammer.elf $out/programs/observer.elf $out/load
@@ -238,7 +238,7 @@ meter)
         mv $out/programs/lateness.elf $out/lateness/consumer.elf
         pack meter.system meter/costs $out/programs
         pack load.system meter/load $out/load /work/out
-        pack matrix.system meter/lateness $out/lateness /work/out
+        pack three-sensors.system meter/lateness $out/lateness /work/out
         pack two-sensors.system meter/lateness-two $out/lateness /work/out
     '
     echo "Images: $work/out/meter"

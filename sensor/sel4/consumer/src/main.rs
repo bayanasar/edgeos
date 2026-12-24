@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
-//! The consumer of the matrix's frames. It fetches each one when the matrix's
+//! The consumer of the framer's frames. It fetches each one when the framer's
 //! domain signals that it has closed, and after every 25 prints what was in
 //! them: for each slot one letter a frame, the ages of its samples, and the
 //! lowest and highest value of each channel. With the count of frames it prints
 //! how long after its time the latest of those that it waited for got here.
 //!
 //! It asks the timer's domain to wake it if frames stay away, because the
-//! matrix's domain cannot say that it has stopped. It then prints what it has.
+//! framer's domain cannot say that it has stopped. It then prints what it has.
 //! It calls no other domain: a call to one that has stopped never returns, so
 //! each would be one more that it stops with.
 
@@ -20,14 +20,14 @@ use core::time::Duration;
 
 use pd_common::fault::{self, FLOOD, Fault};
 use pd_common::{
-    CONSUMER_TO_MATRIX, CONSUMER_TO_TIMER, CounterClock, SLOT_NAMES, SLOTS, TimerClient, wait_input,
+    CONSUMER_TO_FRAMER, CONSUMER_TO_TIMER, CounterClock, SLOT_NAMES, SLOTS, TimerClient, wait_input,
 };
 use sel4_microkit::{
     MessageInfo, Never, debug_print, debug_println, protection_domain, with_msg_regs,
 };
 use sensor_core::bus::Clock;
 use sensor_core::sample::{MAX_CHANNELS, Unit};
-use sensor_matrix::{Frame, MATRIX_FETCH, PERIOD, STALE_PERIODS, Slot};
+use sensor_framer::{FRAMER_FETCH, Frame, PERIOD, STALE_PERIODS, Slot};
 
 /// Frames to a report.
 const FRAMES: usize = 25;
@@ -35,7 +35,7 @@ const FRAMES: usize = 25;
 /// One slot over the frames of a report.
 struct Seen {
     /// `F` fresh, `S` stale, `-` missing, a digit refused, the last
-    /// [`Refusal`](sensor_matrix::Refusal); `.` for a frame that was malformed
+    /// [`Refusal`](sensor_framer::Refusal); `.` for a frame that was malformed
     /// or did not come.
     states: [u8; FRAMES],
     /// Lowest and highest age of a sample shown, in microseconds.
@@ -115,10 +115,10 @@ fn symbol(unit: u16) -> &'static str {
     }
 }
 
-/// The matrix's newest frame, or `None` if it gives none or one that makes no
+/// The framer's newest frame, or `None` if it gives none or one that makes no
 /// sense.
 fn fetch() -> Option<Frame<SLOTS>> {
-    let reply = CONSUMER_TO_MATRIX.pp_call(MessageInfo::new(MATRIX_FETCH, 0));
+    let reply = CONSUMER_TO_FRAMER.pp_call(MessageInfo::new(FRAMER_FETCH, 0));
     if reply.label() != 0 {
         return None;
     }
@@ -146,11 +146,11 @@ fn init() -> Never {
             }
             let signals = if flood.is_some_and(|end| clock.now() < end) {
                 faults::flood(&clock, &timer, last);
-                1 << CONSUMER_TO_MATRIX.index()
+                1 << CONSUMER_TO_FRAMER.index()
             } else {
                 wait_input()
             };
-            if signals & (1 << CONSUMER_TO_MATRIX.index()) == 0 {
+            if signals & (1 << CONSUMER_TO_FRAMER.index()) == 0 {
                 if silent || limit.is_none_or(|t| clock.now() < t) {
                     continue;
                 }

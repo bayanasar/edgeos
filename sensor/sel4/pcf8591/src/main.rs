@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 //! The PCF8591 driver in a protection domain with no device access: a client
-//! of the I2C controller's domain, the timer's and the matrix's, and a server
+//! of the I2C controller's domain, the timer's and the framer's, and a server
 //! to no one.
 
 #![no_std]
