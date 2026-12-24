@@ -431,11 +431,14 @@ that measure (What calls cost), in `out/meter`.
 ## Result on the board with frames (2026-12-22)
 
 These runs were made at `98ad19a`, before the framer and its image had their
-names, so the logs and the paths of that commit say otherwise.
+names, so the logs and the paths of that commit say otherwise. On 2026-12-23
+`three-sensors.img` ran again under its new name, 3 boots of 3 good. In one of
+them, as in one earlier boot, the PCF8591 filled its slot from the third frame on
+and not from the second.
 
 `three-sensors.img`, 3 boots of 3 good. Each reported 7 times 25 frames: all
-three slots fresh in every one but the first, which closes before the drivers' first
-samples, and none left out. `consumer` had each frame at most 39 us after its
+three slots fresh in every one but the first, which closes before the drivers'
+first samples, and none left out. `consumer` had each frame at most 39 us after its
 time. The bus counts are those of QEMU, `transfers=355 irq=1841 expired=0`: the
 interrupt ended the wait for each byte. The BMP280 read 22.9 C in the room, and
 the thermal unit 34 to 36 C where the board's Linux had read 34 to 35 before.
