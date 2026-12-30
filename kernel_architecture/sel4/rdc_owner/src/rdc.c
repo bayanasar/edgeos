@@ -114,6 +114,8 @@ rdc_error_t rdc_start(uint64_t start, uint64_t end)
 {
     running = false;
     difference = (rdc_difference_t) { 0 };
+    /* Nothing is closed then, since these may not be the RDC's registers. No
+     * device may be given to a driver. */
     if (!holds(RDC_VERSION, RDC_VERSION_VALUE)) {
         return RDC_E_HARDWARE;
     }

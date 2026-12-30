@@ -333,6 +333,11 @@ static void untrusted_callers(void)
     check(stays_out(&small[PAGE_OTHER], RECORD_CLOSED_DRAM) && lands(&small[PAGE_BUFFER], MODE_SIMPLE),
           "and none of it had an effect");
 
+    m = command(DRIVER_LISTEN, 0, 0, 0, 0, 0);
+    check(m.label == seL4_Fault_CapFault && m.mr[seL4_CapFault_Addr] == driver_owner &&
+              m.mr[seL4_CapFault_InRecvPhase],
+          "nor may it receive at the owner's endpoint, where it could answer for the owner");
+
     clear_records();
     device_read(small[PAGE_OTHER].paddr, CARD_DATA, 1, MODE_SIMPLE);
     check(driver_calls(OWNER_VIOLATIONS, 1, 0, 0, 0, 0, &m) == RDC_OK && m.length == RDC_RECORDS + 1 &&
@@ -343,7 +348,7 @@ static void untrusted_callers(void)
      * is still there for the manager to see. */
     cspacepath_t neighbour, stranger;
     ZF_LOGF_IF(vka_cspace_alloc_path(&vka, &neighbour) || vka_cspace_alloc_path(&vka, &stranger), "slot");
-    ZF_LOGF_IF(vka_cnode_mint(&neighbour, &owner_ep, seL4_AllRights, OWNER_BADGE_DRIVER(3)), "mint");
+    ZF_LOGF_IF(vka_cnode_mint(&neighbour, &owner_ep, CALL_ONLY, OWNER_BADGE_DRIVER(3)), "mint");
     bool blank = call_owner(neighbour.capPtr, OWNER_VIOLATIONS, 1, 0, 0, 0, 0, &m) == RDC_OK &&
                  m.length == RDC_RECORDS;
     for (seL4_Word i = 0; i < RDC_RECORDS; i++) {
@@ -352,7 +357,7 @@ static void untrusted_callers(void)
     check(blank && refused_at(record_after(RECORD_CLOSED_DRAM), small[PAGE_OTHER].paddr),
           "a driver in the other domain sees none of them");
 
-    ZF_LOGF_IF(vka_cnode_mint(&stranger, &owner_ep, seL4_AllRights, OWNER_BADGE_DRIVER(1)), "mint");
+    ZF_LOGF_IF(vka_cnode_mint(&stranger, &owner_ep, CALL_ONLY, OWNER_BADGE_DRIVER(1)), "mint");
     seL4_Word a = small[PAGE_OTHER].paddr;
     check(call_owner(owner_ep.capPtr, OWNER_OPEN, 4, a, PAGE, DEVICE_DOMAIN, ALL_RIGHTS, NULL) == RDC_E_CALLER &&
               call_owner(stranger.capPtr, OWNER_VIOLATIONS, 1, 0, 0, 0, 0, NULL) == RDC_E_CALLER,

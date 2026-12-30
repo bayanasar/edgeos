@@ -269,7 +269,7 @@ static void start_owner(void)
     ZF_LOGF_IF(vka_alloc_endpoint(&vka, &ep), "endpoint");
     vka_cspace_make_path(&vka, ep.cptr, &owner_ep);
     cspacepath_t badged = new_slot();
-    ZF_LOGF_IF(vka_cnode_mint(&badged, &owner_ep, seL4_AllRights, OWNER_BADGE_MANAGER), "mint");
+    ZF_LOGF_IF(vka_cnode_mint(&badged, &owner_ep, CALL_ONLY, OWNER_BADGE_MANAGER), "mint");
     manager = badged.capPtr;
 
     /* Moved, not copied: the owner's are the only ones. */
@@ -345,8 +345,8 @@ message_t command(seL4_Word cmd, seL4_Word length, seL4_Word a, seL4_Word b, seL
     seL4_SetMR(3, d);
     seL4_Send(driver.reply.capPtr, seL4_MessageInfo_new(cmd, 0, 0, length));
     message_t m = wait_for_driver();
-    if (m.label == seL4_Fault_VMFault) {
-        /* Step over the access, so that the same driver can go on. */
+    if (m.label == seL4_Fault_VMFault || m.label == seL4_Fault_CapFault) {
+        /* Step over the access or the system call, so that the same driver can go on. */
         ZF_LOGF_IF(vka_cnode_delete(&driver.reply), "drop reply");
         seL4_UserContext regs;
         ZF_LOGF_IF(seL4_TCB_ReadRegisters(driver.proc.thread.tcb.cptr, 0, 0,
@@ -373,7 +373,7 @@ static void start_driver(void)
     driver_device = move_to(&driver, copy.capPtr);
     share(&driver, small[PAGE_BUFFER].cap, DRIVER_BUFFER_VA, seL4_ReadWrite);
     share(&driver, small[PAGE_TABLE].cap, DRIVER_TABLE_VA, seL4_ReadWrite);
-    driver_owner = sel4utils_mint_cap_to_process(&driver.proc, owner_ep, seL4_AllRights,
+    driver_owner = sel4utils_mint_cap_to_process(&driver.proc, owner_ep, CALL_ONLY,
                                                  OWNER_BADGE_DRIVER(DEVICE_DOMAIN));
     ZF_LOGF_IF(driver_owner == 0, "endpoint");
 

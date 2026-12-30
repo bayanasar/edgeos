@@ -25,6 +25,7 @@ enum {
     DRIVER_PEEK = 14,   /* MR0 address in its own address space; answers the word there */
     DRIVER_FRAME = 15,  /* MR0 slot; answers error and address of the frame it names */
     DRIVER_OWNER = 16,  /* MR0 call, MR1 length, MR2 on: arguments; answers the owner's error */
+    DRIVER_LISTEN = 17, /* try to take a call that is meant for the owner */
 };
 
 /* What DRIVER_READ, DRIVER_FINISH and DRIVER_PIO answer. */

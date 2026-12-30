@@ -51,7 +51,7 @@ they do not hold, and are expected.
 |---|---|---|
 | Root task | all other memory; the originals of the buffers and of the SD controller's page. It decides which memory a device gets, and it is the owner's manager | yes |
 | Owner (`owner.c`, `rdc.c`) | the only capabilities to the RDC's page and to the CSU's, which decides who may reach the RDC; its endpoint | yes |
-| Driver (`driver.c`) | the SD controller's page, a buffer, a page for its descriptor table, an endpoint to the owner | no |
+| Driver (`driver.c`) | the SD controller's page, a buffer, a page for its descriptor table, an endpoint to the owner, to call only | no |
 
 The root task splits the untyped memory that covers the 2 pages down to them and
 deletes each piece on the way, so that nobody can make a second capability.
@@ -63,7 +63,9 @@ It reads every register back. If one differs, it closes everything again and
 grants nothing until the next reset. The root task asks for the result, puts the
 SD controller into a device domain, and only then starts the driver.
 
-**Calls** go to one endpoint, and the badge says who is calling (`owner_protocol.h`):
+**Calls** go to one endpoint, and the badge says who is calling (`owner_protocol.h`).
+Only the owner may receive there. A driver that could would be handed the
+manager's next call, and could answer that a buffer is closed when it is not:
 
 | Call | Manager | A device's driver |
 |---|---|---|
@@ -97,6 +99,7 @@ counterpart that must land.
 | On-chip RAM and 9 more memory ports | refused, each on record at the region that closes that port |
 | Zeros aimed at the RDC's own registers, and at the CSU's | the controller reports an error, the registers are as before, closed memory is still closed |
 | The driver makes the manager's 6 calls | all refused, without effect |
+| It tries to receive at the owner's endpoint | a capability fault |
 | It asks for violations | sees its own domain's; the other domain's driver would see none of them |
 | A caller with no badge, or an unknown one | refused |
 | 13 requests to open with a bad address, length, domain or right, and 8 other bad calls | refused, each with its own error |
@@ -112,8 +115,8 @@ The host tests run `rdc.c` against a model of the registers: 23,512 checks, amon
 them registers that do not take a value, and 20,000 random calls after each of
 which every page has exactly the rights that the accepted calls gave it.
 
-**Broken owners.** `BREAK` puts one fault into the owner, and some check has to
-fail:
+**Broken systems.** `BREAK` puts one fault into the owner or, for the last, into
+the root task that starts the driver, and some check has to fail:
 
 | Fault | Caught on the board by | By the host tests |
 |---|---|---|
@@ -124,6 +127,7 @@ fail:
 | `any-caller`: any badge is taken for the manager's | the driver's calls | no: not in `rdc.c` |
 | `page-too-long`: a buffer opened one page too long | the page behind it | yes |
 | `any-right`: a buffer always opened for writing | the descriptor table's page | yes |
+| `driver-receives`: the driver's endpoint to the owner has every right | the try to receive | no: not in `rdc.c` |
 
 ## A transfer in progress
 

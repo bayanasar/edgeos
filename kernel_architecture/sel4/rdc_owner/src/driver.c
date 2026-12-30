@@ -153,6 +153,9 @@ int main(int argc, char **argv)
             words = 2;
             break;
         }
+        case DRIVER_LISTEN:
+            seL4_NBRecv(owner, NULL);
+            break;
         case DRIVER_OWNER: {
             seL4_Word args[4] = { c, d, seL4_GetMR(4), seL4_GetMR(5) };
             for (int i = 0; i < 4; i++) {

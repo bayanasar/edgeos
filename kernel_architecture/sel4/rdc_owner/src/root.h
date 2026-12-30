@@ -16,6 +16,11 @@
 #include "watch.h"
 
 #define DEVICE_DOMAIN 2ul
+
+/* What a caller of the owner gets: to send, and to be answered. With the right
+ * to receive it could take another's call and answer it in the owner's name. */
+#define CALL_ONLY seL4_CapRights_new(1, 0, 0, 1)
+
 #define PAGE_WORDS    1024
 
 /* Blocks of the card: file data, and a block of zeros. */

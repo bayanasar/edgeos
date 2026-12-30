@@ -9,7 +9,7 @@ usage() {
     echo "WORKSPACE must be prepared by: sel4test.sh prepare WORKSPACE" >&2
     echo "Environment: WATCH=1 (the measurement of transfers in progress)," >&2
     echo "  BREAK (an owner that is broken on purpose: slot-29, dram-open, ports-open," >&2
-    echo "  no-close, any-caller, page-too-long or any-right)," >&2
+    echo "  no-close, any-caller, page-too-long, any-right or driver-receives)," >&2
     echo "  DOCKER_WORKSPACE, TEST_TIMEOUT, BUILD_JOBS" >&2
     exit 2
 }
@@ -69,6 +69,8 @@ break_owner() {
         any-caller) sed -i 's/if (badge == OWNER_BADGE_MANAGER)/if (badge != 0)/' "$staged/src/owner.c" ;;
         page-too-long) sed -i 's/last = encode(start + length);/last = encode(start + length + RDC_PAGE);/' "$rdc" ;;
         any-right) sed -i 's/(uint32_t)rights << (2 \* domain);/3u << (2 * domain);/' "$rdc" ;;
+        driver-receives)
+            sed -i 's/(&driver.proc, owner_ep, CALL_ONLY,/(\&driver.proc, owner_ep, seL4_AllRights,/' "$staged/src/main.c" ;;
         *) usage ;;
     esac
     [[ $(diff -r "$script_dir/rdc_owner/src" "$staged/src" | grep -c '^>') == "$lines" ]] || {
