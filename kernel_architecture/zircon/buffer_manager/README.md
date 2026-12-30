@@ -159,5 +159,9 @@ line it times each step, the next owner's first touch and a copy, from 4 KiB to
 4 MiB, instead of running the cases. `run.sh` calls such a boot failed, since it
 gives no summary of the cases.
 
+When a page move fails and nothing tells whose fault it was, the manager blames
+the last owner, which may be unjust; 3 such failures bar a client
+(`Manager::move_pages`).
+
 Not in the manager: a grant to several readers at once, pinning for a device,
 and removing a client or a buffer.

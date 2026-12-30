@@ -1,6 +1,6 @@
 # An owner for the i.MX 8M Plus's RDC on seL4
 
-Status: 40/40 checks on an RSB-3720 in each of 3 runs, and 7 owners broken on purpose all caught; no write seen after a close in 12,000 transfers cut short; on QEMU, which has no RDC, it refuses to start · Updated: 2026-12-22
+Status: 41/41 checks on an RSB-3720 in each of 3 runs, and 8 systems broken on purpose all caught; no write seen after a close in 16,000 transfers cut short; on QEMU, which has no RDC, it refuses to start · Updated: 2026-12-30
 
 The i.MX 8M Plus has no IOMMU, so a device that does DMA reaches all of
 memory, and so does its driver. The chip does have a region filter, the RDC
@@ -121,7 +121,7 @@ the root task that starts the driver, and some check has to fail:
 | Fault | Caught on the board by | By the host tests |
 |---|---|---|
 | `slot-29`: the RDC's own slot left open | the device wipes the RDC's registers, and then reaches closed memory | yes |
-| `dram-open`: the region that closes DRAM left off | 7 checks of closed memory; then the device is aimed at the owner's code, and the run goes silent | yes |
+| `dram-open`: the region that closes DRAM left off | 7 checks of closed memory; then the device writes over the owner's code, and the run goes silent | yes |
 | `ports-open`: the other ports left open | on-chip RAM | yes |
 | `no-close`: a close that only says it closed | the closed buffer, and the owner's own comparison | yes |
 | `any-caller`: any badge is taken for the manager's | the driver's calls | no: not in `rdc.c` |
@@ -144,6 +144,9 @@ takes. Three runs:
 | Closed on the way | 12,000 | all cut short. No write was seen after the first look at memory, which ended at most 2.4 µs after the read-back |
 | Closed, then opened again 0.5 ms later | 600 | the old transfer went on into the buffer in all 600 |
 | Device stopped first, buffer still open | 3,000 | no write was seen after the controller said that it was idle |
+
+A fourth run, after the endpoint's rights were corrected, gave the same: 4,000 more
+cut short, 542 of them with a burst as described below.
 
 So the close took effect at once, in the middle of a transfer, and the device did
 not notice. **That none was seen is not a promise that there is none.** It is one
@@ -171,17 +174,17 @@ measurement above, without a promise; no device in that domain gets any.
 ## Costs
 
 From the manager's call to its answer, on the 8 MHz counter, so in steps of
-125 ns. 1,000 samples in each of 3 runs; the lowest and highest of the 3:
+125 ns. 1,000 samples in each of 6 runs; the lowest and highest of the 6:
 
 | Call | Median | 99% | Longest |
 |---|---|---|---|
 | One that does nothing | 0.75–0.88 µs | 3.1–3.4 µs | 3.5–3.8 µs |
-| Open | 2.75 µs | 2.88 µs | 5.1–5.3 µs |
-| Close | 2.1–2.3 µs | 2.25 µs | 2.4–2.5 µs |
-| Compare all registers | 79.4 µs | 79.8 µs | 79.9 µs |
+| Open | 2.75 µs | 2.88 µs | 2.9–5.3 µs |
+| Close | 2.1–2.3 µs | 2.25 µs | 2.4–4.6 µs |
+| Compare all registers | 79.4 µs | 79.8 µs | 79.9–80.0 µs |
 
 The size of a buffer does not matter to the RDC. Taking back 1 MiB in the middle
-of a transfer, once in each run: 1.8 to 2.0 µs to take the device from the driver,
+of a transfer, once in each run: 1.8 to 2.1 µs to take the device from the driver,
 4.4 to 6.9 µs to stop it, 4.9 to 5.1 µs to close the buffer, and 247 to 249 µs to
 invalidate the caches, which is nearly all of it.
 
